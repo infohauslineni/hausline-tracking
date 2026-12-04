@@ -4,6 +4,7 @@ import type { CajaMes, Deuda, Gasto, Inversion, MovimientoCuenta, Pago, Producto
 import { cachedQuery, invalidateCache, invalidateComercial } from '../utils/queryCache'
 import { obtenerGananciaDisponibleActual } from './finanzas.service'
 import { ajustarSaldoCuenta } from './cuentas.service'
+import { COMISION_POCKET, comisionPocket } from '../utils/comisionTarjeta'
 
 function client() { if (!supabase) throw new Error('Supabase no está configurado.'); return supabase }
 
@@ -112,7 +113,27 @@ export async function guardarProveedor(nombre: string) { const { data, error } =
 export async function listarPagos(onFresh?: (value: Pago[]) => void) { return cachedQuery('pagos', async () => { const { data, error } = await client().from('pagos').select('*, pedidos(codigo,saldo), clientes(nombre)').order('fecha', { ascending: false }).limit(300); if (error) throw error; return data as unknown as Pago[] }, 45_000, onFresh) }
 // A qué cuenta bancaria entró el pago y cuánto (en la moneda de la cuenta), para sumarlo
 // a la tarjeta de saldo. Opcional: si no se elige cuenta, todo funciona como antes.
-export type DestinoCuenta = { cuentaId?: string | null; montoCuenta?: number }
+export type DestinoCuenta = { cuentaId?: string | null; montoCuenta?: number; tarjeta?: boolean }
+
+// COBRO CON TARJETA (Pocket): el cobro se registra completo (así baja el saldo del cliente), pero
+// Pocket se queda su comisión. Se anota como gasto "Comisión tarjeta" ligado al pedido (o a la
+// compra libre), y sale de la MISMA cuenta: el saldo de la cuenta queda con lo que de verdad
+// entró y la comisión cuenta en los gastos y en la ganancia del pedido.
+export async function registrarComisionTarjeta(montoUsd: number, destino: DestinoCuenta | undefined, opts: { fecha: string; pedidoId?: string | null; pedidoCodigo?: string | null; inversionId?: string | null; descripcion?: string }) {
+  if (!destino?.tarjeta) return
+  const usd = comisionPocket(montoUsd)
+  if (usd <= 0) return
+  let pedidoId = opts.pedidoId ?? null
+  if (!pedidoId && opts.pedidoCodigo) {
+    const { data } = await client().from('pedidos').select('id').eq('codigo', opts.pedidoCodigo).maybeSingle()
+    pedidoId = (data as { id: string } | null)?.id ?? null
+  }
+  await registrarGasto({
+    fecha: opts.fecha, categoria: 'Comisión tarjeta', monto: usd, moneda: 'USD', monto_original: usd, tipo_cambio: null,
+    metodo_pago: 'Tarjeta (Pocket)', pedido_id: pedidoId, inversion_id: opts.inversionId ?? null, proveedor_id: null,
+    descripcion: `Comisión Pocket ${COMISION_POCKET} %${opts.descripcion ? ` · ${opts.descripcion}` : ''}`, observaciones: `Cobro con tarjeta de US$ ${Number(montoUsd).toFixed(2)}`,
+  }, destino.cuentaId ? { cuentaId: destino.cuentaId, montoCuenta: comisionPocket(Number(destino.montoCuenta ?? montoUsd)) } : undefined)
+}
 export async function registrarPago(input: Omit<Pago, 'id' | 'created_at' | 'pedidos' | 'clientes'>, destino?: DestinoCuenta) {
   const cuentaId = destino?.cuentaId || null
   // Un cobro SUMA a la cuenta: delta positivo, en la moneda de la cuenta.
@@ -120,6 +141,8 @@ export async function registrarPago(input: Omit<Pago, 'id' | 'created_at' | 'ped
   const { data, error } = await client().from('pagos').insert(input).select('*, pedidos(codigo,saldo), clientes(nombre)').single(); if (error) throw error
   if (input.tipo !== 'reembolso') await client().from('movimientos_cuenta').insert({ fecha: `${input.fecha}T12:00:00`, tipo: 'ingreso', descripcion: `Pago de cliente`, monto: input.monto, moneda: input.moneda ?? 'USD', monto_original: input.monto_original ?? input.monto, tipo_cambio: input.tipo_cambio ?? null, metodo: input.metodo_pago, pedido_id: input.pedido_id, pago_id: data.id, cuenta_id: cuentaId, monto_cuenta: deltaCuenta, observaciones: input.observaciones })
   if (deltaCuenta && input.tipo !== 'reembolso') await ajustarSaldoCuenta(cuentaId!, deltaCuenta)
+  // Con tarjeta (Pocket): la comisión sale como gasto del pedido, de la misma cuenta.
+  if (input.tipo !== 'reembolso') await registrarComisionTarjeta(input.monto, destino, { fecha: input.fecha, pedidoId: input.pedido_id, descripcion: (data as { pedidos?: { codigo?: string } | null }).pedidos?.codigo ?? '' })
   invalidateComercial()
   return data as unknown as Pago
 }
@@ -414,6 +437,8 @@ export async function venderStockInmediato(item: Inversion, opts: { fecha: strin
     const { error: movError } = await client().from('movimientos_cuenta').insert({ fecha: `${opts.fecha}T12:00:00`, tipo: 'ingreso', descripcion: `Venta de stock · ${item.producto}${detalle}`, monto: opts.monto_recibido, metodo: opts.metodo || null, inversion_id: item.id, cuenta_id: cuentaId, monto_cuenta: deltaCuenta, observaciones: opts.observaciones || null })
     if (movError) throw movError
     if (deltaCuenta) await ajustarSaldoCuenta(cuentaId!, deltaCuenta)
+    // Con tarjeta (Pocket): la comisión sale como gasto de esta compra libre, de la misma cuenta.
+    await registrarComisionTarjeta(opts.monto_recibido, destino, { fecha: opts.fecha, inversionId: item.id, descripcion: `Venta de ${item.producto}` })
   }
   invalidateComercial()
   return data as unknown as Inversion

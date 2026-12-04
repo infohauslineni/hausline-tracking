@@ -1,4 +1,5 @@
 import { AlertCircle, ArrowRight, Check, Clock3, Copy, Inbox, Mail, MapPin, MessageCircle, PackagePlus, Paperclip, Ticket, Trash2, Upload, X, Zap } from 'lucide-react'
+import { registrarComisionTarjeta } from '../../services/comercial.service'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Modal } from '../../components/ui/Modal'
@@ -105,6 +106,8 @@ export function SolicitudesPage() {
         const codigo = grupo.length === 1 && descuento <= 0
           ? await confirmarSolicitud(c.id, abono, destino.cuentaId, destino.montoCuenta)
           : await confirmarSolicitudesGrupo(grupo.map((g) => g.id), abono, destino.cuentaId, destino.montoCuenta, descuento)
+        // Cobro con tarjeta (Pocket): la comisión se anota como gasto del pedido.
+        if (destino.tarjeta && abono > 0) { try { await registrarComisionTarjeta(abono, destino, { fecha: new Date().toISOString().slice(0, 10), pedidoCodigo: codigo, descripcion: codigo }) } catch { toast.error('El pedido se creó, pero no se pudo anotar la comisión de Pocket: anotala en Gastos.') } }
         if (comprobante) {
           try { await archivarComprobanteDrive(codigo, comprobante) }
           catch (e) { toast.error(`El pedido se creó, pero no se pudo archivar tu comprobante en Drive: ${e instanceof Error ? e.message : 'error'}`, { duration: 10000 }) }
@@ -244,7 +247,8 @@ function ConfirmarModal({ grupo, busy, onClose, onConfirm }: { grupo: Solicitud[
   const [descuentoStr, setDescuentoStr] = useState('0')
   const [monto, setMonto] = useState<string>((grupo.reduce((sum, s) => sum + (Number(s.abono) || 0), 0) || totalBruto).toFixed(2))
   const [comprobante, setComprobante] = useState<File | null>(null)
-  const [destino, setDestino] = useState<DestinoPago>({ cuentaId: null, montoCuenta: 0 })
+  // Encargo que el cliente eligió pagar con tarjeta: la casilla de Pocket viene marcada.
+  const [destino, setDestino] = useState<DestinoPago>({ cuentaId: null, montoCuenta: 0, ...(grupo.some((s) => s.metodo_pago === 'tarjeta') ? { tarjeta: true } : {}) })
   // Comprobante que YA subió el cliente desde el checkout (si hay). Se muestra acá para
   // que el admin lo revise antes de confirmar; si existe, el subir uno propio es opcional.
   const clienteRuta = grupo.find((s) => s.comprobante_url)?.comprobante_url || null

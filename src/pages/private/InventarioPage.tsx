@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { Modal } from '../../components/ui/Modal'
 import { CuentaSelect, type DestinoPago } from '../../components/finanzas/CuentaSelect'
 import { subirImagenCatalogo } from '../../services/catalogoImagenes.service'
-import { actualizarInversion, cambiarEstadoInversion, eliminarInversion, listarInversiones, listarProductos, listarVentasStock, obtenerTipoCambio, abonarInversion, pagarInversion, registrarCompraLibre, separarCompraLibre, venderStockInmediato, type VentaStock } from '../../services/comercial.service'
+import { registrarComisionTarjeta, actualizarInversion, cambiarEstadoInversion, eliminarInversion, listarInversiones, listarProductos, listarVentasStock, obtenerTipoCambio, abonarInversion, pagarInversion, registrarCompraLibre, separarCompraLibre, venderStockInmediato, type VentaStock } from '../../services/comercial.service'
 import type { Inversion, Producto } from '../../types/domain'
 import { enviarReciboStockCorreo, imprimirReciboStock } from '../../utils/reciboStock'
 import { resolverImagenCatalogo } from '../../utils/catalogoImagen'
@@ -378,6 +378,7 @@ function SellModal({ item, onClose, onSold }: { item: Inversion | null; onClose:
       const ficha = (correoValido || form.whatsapp.trim()) ? await clienteParaVenta({ nombre: form.cliente, correo: correoValido ? correo : '', whatsapp: form.whatsapp }).catch(() => null) : null
       if (ficha) {
         const pedido = await venderInmediatoComoPedido(item, { clienteId: ficha.id, fecha: form.fecha, precioTotal: precio, recibido, metodo: form.metodo, observaciones: form.observaciones }, destino)
+        if (recibido > 0) await registrarComisionTarjeta(recibido, destino, { fecha: form.fecha, pedidoId: pedido.id, descripcion: pedido.codigo }).catch(() => toast.error('La venta quedó, pero no se pudo anotar la comisión de Pocket.'))
         onSold({ ...item, estado: 'vendido', precio_venta_estimado: precio / Number(item.cantidad), pedido_id: pedido.id, pedidos: { codigo: pedido.codigo } })
         toast.success(`Venta registrada como compra de ${ficha.nombre} (pedido ${pedido.codigo}). Ya le aparece en su cuenta.`)
       } else {
