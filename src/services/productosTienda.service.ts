@@ -95,13 +95,32 @@ type Fila = { id: string; codigo: string; activo: boolean; datos: DatosTienda | 
 let cache: ProductoTienda[] | null = null
 export const productosEnCache = () => cache
 export function actualizarCache(p: ProductoTienda | null, codigoViejo?: string) { if (!cache) return; const c = (codigoViejo ?? p?.codigo ?? '').toUpperCase(); cache = cache.filter((x) => x.codigo.toUpperCase() !== c); if (p) cache = [p, ...cache] }
+// La base entrega como mucho 1000 filas por pedido y el catálogo ya tiene más: se pide por páginas
+// (si no, los productos que caían fuera salían con datos viejos y al guardar no se tomaba el cambio).
+async function filasCatalogo(): Promise<{ data: Fila[]; error: { message: string } | null }> {
+  const todo: Fila[] = []
+  for (let desde = 0; ; desde += 1000) {
+    const { data, error } = await catalogo().from('catalogo_web').select('id, codigo, activo, datos, created_at').order('codigo').range(desde, desde + 999)
+    if (error) return { data: todo, error }
+    todo.push(...((data ?? []) as Fila[]))
+    if (!data || data.length < 1000) return { data: todo, error: null }
+  }
+}
+
+// Un producto leído en el momento desde la base (al abrir la ficha): así se ven las tallas en
+// Entrega inmediata que cambiaron solas (ventas, cancelaciones) aunque la lista sea de antes.
+export async function filaFresca(codigo: string): Promise<{ activo: boolean; datos: DatosTienda } | null> {
+  const { data } = await catalogo().from('catalogo_web').select('activo, datos').eq('codigo', codigo.trim().toUpperCase()).maybeSingle()
+  return data && data.datos ? (data as { activo: boolean; datos: DatosTienda }) : null
+}
+
 export async function listarProductosTienda(): Promise<ProductoTienda[]> {
   const [resBase, resFilas] = await Promise.all([
     fetch('/api/catalogo?base=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => []) as Promise<Base[]>,
-    catalogo().from('catalogo_web').select('id, codigo, activo, datos, created_at'),
+    filasCatalogo(),
   ])
   lanzar(resFilas.error, 'No se pudo leer el catálogo')
-  const filas = (resFilas.data ?? []) as Fila[]
+  const filas = resFilas.data
   const porCodigo = new Map(filas.map((f) => [String(f.codigo).trim().toUpperCase(), f]))
   const base = Array.isArray(resBase) ? resBase : []
   // Todos los códigos que existen en la tienda, también los ocultos de la lista (eliminados de

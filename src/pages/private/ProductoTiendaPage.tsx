@@ -7,6 +7,7 @@ import {
   actualizarCache, borrarProductoTienda, CATEGORIAS, codigosOcupados, conectadoCatalogo, costoDe, disponibilidad, guardarAnticipo, guardarCosto, ETIQUETAS, estadoDe, guardarProductoTienda, linkProducto,
   listarProductosTienda, ordenarTallas, productosEnCache, SUBCATEGORIAS, sugerirCodigo, TALLAS_CALZADO, TALLAS_ROPA, TIPOS_ROPA,
   type DatosTienda, type EstadoTienda, type FotoTienda, type ProductoTienda,
+  filaFresca,
 } from '../../services/productosTienda.service'
 import { costosDeCompras, DATOS_PRECIO_DEFECTO, obtenerDatosPrecio, sugerirPrecios, tipoDeTienda, type CostoCompra, type DatosPrecio } from '../../services/preciosSugeridos.service'
 import { resolverImagenCatalogo } from '../../utils/catalogoImagen'
@@ -84,7 +85,17 @@ export function ProductoTiendaPage() {
       else {
         const p = lista.find((x) => x.codigo.toUpperCase() === decodeURIComponent(param).toUpperCase())
         if (!p) { toast.error('No se encontró ese producto.'); navigate('/tienda'); return }
-        cargarEn(p)
+        // Tallas en Nicaragua / en camino tal como están AHORA en la base (la lista puede ser de antes).
+        let fresco = p
+        try {
+          const f = await filaFresca(p.codigo)
+          if (f) {
+            const datos = { ...p.datos }
+            for (const k of ['entregaInmediata', 'tallasEntregaInmediata', 'coloresEntregaInmediata', 'cantidadDisponible', 'enCamino', 'tallasEnCamino'] as const) if (k in f.datos) (datos as Record<string, unknown>)[k] = (f.datos as Record<string, unknown>)[k]
+            fresco = { ...p, datos }
+          }
+        } catch { /* sin conexión: se usa la lista */ }
+        cargarEn(fresco)
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
