@@ -662,11 +662,13 @@ export async function enviarCorreoEncargoAdminGrupo({ to, solicitudes, pagoRepor
   const totalUsd = solicitudes.reduce((sum, s) => sum + (Number(s.total) || 0), 0)
   const nombre = solicitudes[0]?.cliente_nombre || 'Cliente'
   const monto = montoUSD(totalUsd).replace('USD ', '$')
+  // Con tarjeta (Pocket) hay que mandarle el link de pago a mano: va en el asunto.
+  const tarjeta = solicitudes.some((s) => s.metodo_pago === 'tarjeta')
   // El correo al admin se manda cuando el cliente REPORTA el pago (subió comprobante o tocó
   // "ya pagué"), no al crear el encargo — así el buzón no se llena de encargos sin pagar.
   const subject = pagoReportado
     ? `💰 Pago reportado · ${nombre} · ${solicitudes.length} ${solicitudes.length === 1 ? 'producto' : 'productos'} · ${monto} — verifique`
-    : `Nuevo encargo · ${nombre} · ${solicitudes.length} productos · ${monto}`
+    : `${tarjeta ? '💳 Pagar con tarjeta: enviar link Pocket · ' : ''}Nuevo encargo · ${nombre} · ${solicitudes.length} productos · ${monto}`
   const transporter = transporteSmtp()
   await transporter.sendMail({
     from: process.env.SMTP_FROM ?? `HAUSLINE <${process.env.SMTP_USER}>`,
@@ -743,10 +745,12 @@ export async function enviarCorreoEncargoPorVencer({ correo, nombre, codigo, pro
 // temporal SOL-####, le dice que estamos esperando el pago y le da un botón para pagar y
 // enviar el comprobante (la página /checkout/?c=CODE, que ya trae cuentas y WhatsApp).
 // Así, aunque haya escrito mal su teléfono, el cliente tiene su código y cómo continuar.
-export async function enviarCorreoEsperandoPago({ correo, nombre, codigo, producto }) {
+export async function enviarCorreoEsperandoPago({ correo, nombre, codigo, producto, tarjeta = false }) {
   const base = (process.env.CATALOGO_BASE_URL ?? 'https://hauslineshopni.es/').replace(/\/$/, '')
   const checkoutUrl = `${base}/checkout/?c=${encodeURIComponent(codigo)}`
-  const nota = `¡Recibimos su pedido <strong>${esc(codigo)}</strong>!${producto ? ` de <strong>${esc(producto)}</strong>` : ''} Estamos <strong>esperando su pago</strong> para confirmarlo. Realice la transferencia y envíe su comprobante desde el botón de abajo. Guarde su código: es su referencia para cualquier consulta. Tenemos su pedido en espera por <strong>24 horas</strong>; si no recibimos el pago, se cancela solo.<br><br><span style="font-size:12px;color:#8b93a7;">Importante: los pedidos por encargo <strong>no admiten devoluciones de dinero ni cambios</strong>.</span>`
+  const nota = tarjeta
+    ? `¡Recibimos su pedido <strong>${esc(codigo)}</strong>!${producto ? ` de <strong>${esc(producto)}</strong>` : ''} Eligió pagar con <strong>tarjeta de crédito o débito</strong> (Visa o Mastercard): en breve le enviamos por WhatsApp el <strong>link de pago seguro</strong>. Si no lo recibe, escríbanos con su código desde el botón de abajo. Tenemos su pedido en espera por <strong>24 horas</strong>.`
+    : `¡Recibimos su pedido <strong>${esc(codigo)}</strong>!${producto ? ` de <strong>${esc(producto)}</strong>` : ''} Estamos <strong>esperando su pago</strong> para confirmarlo. Realice la transferencia y envíe su comprobante desde el botón de abajo. Guarde su código: es su referencia para cualquier consulta. Tenemos su pedido en espera por <strong>24 horas</strong>; si no recibimos el pago, se cancela solo.<br><br><span style="font-size:12px;color:#8b93a7;">Importante: los pedidos por encargo <strong>no admiten devoluciones de dinero ni cambios</strong>.</span>`
 
   const transporter = transporteSmtp()
 
@@ -757,7 +761,7 @@ export async function enviarCorreoEsperandoPago({ correo, nombre, codigo, produc
     html: plantillaCorreo({
       nombre, codigo, estado: null, estadoLabel: 'Esperando su pago', nota,
       urlSeguimiento: checkoutUrl, esNuevo: false, factura: null, fotos: [],
-      ctaTexto: 'Pagar y enviar comprobante', ctaUrl: checkoutUrl,
+      ctaTexto: tarjeta ? 'Ver mi pedido' : 'Pagar y enviar comprobante', ctaUrl: checkoutUrl,
     }),
   })
 }
@@ -765,10 +769,12 @@ export async function enviarCorreoEsperandoPago({ correo, nombre, codigo, produc
 // Versión AGRUPADA de "esperamos su pago": un carrito con varios productos → UN correo al
 // cliente con todos sus códigos. El botón lleva al checkout con todos (separados por coma),
 // igual que el flujo del carrito de la tienda.
-export async function enviarCorreoEsperandoPagoGrupo({ correo, nombre, codigos, cantidad }) {
+export async function enviarCorreoEsperandoPagoGrupo({ correo, nombre, codigos, cantidad, tarjeta = false }) {
   const base = (process.env.CATALOGO_BASE_URL ?? 'https://hauslineshopni.es/').replace(/\/$/, '')
   const checkoutUrl = `${base}/checkout/?c=${encodeURIComponent(codigos.join(','))}`
-  const nota = `¡Recibimos su pedido de <strong>${cantidad} productos</strong>! Estamos <strong>esperando su pago</strong> para confirmarlo. Realice la transferencia y envíe su comprobante desde el botón de abajo. Tenemos su pedido en espera por <strong>24 horas</strong>; si no recibimos el pago, se cancela solo.<br><br><span style="font-size:12px;color:#8b93a7;">Importante: los pedidos por encargo <strong>no admiten devoluciones de dinero ni cambios</strong>.</span>`
+  const nota = tarjeta
+    ? `¡Recibimos su pedido de <strong>${cantidad} productos</strong>! Eligió pagar con <strong>tarjeta de crédito o débito</strong> (Visa o Mastercard): en breve le enviamos por WhatsApp el <strong>link de pago seguro</strong>. Si no lo recibe, escríbanos con su código desde el botón de abajo. Tenemos su pedido en espera por <strong>24 horas</strong>.`
+    : `¡Recibimos su pedido de <strong>${cantidad} productos</strong>! Estamos <strong>esperando su pago</strong> para confirmarlo. Realice la transferencia y envíe su comprobante desde el botón de abajo. Tenemos su pedido en espera por <strong>24 horas</strong>; si no recibimos el pago, se cancela solo.<br><br><span style="font-size:12px;color:#8b93a7;">Importante: los pedidos por encargo <strong>no admiten devoluciones de dinero ni cambios</strong>.</span>`
   const transporter = transporteSmtp()
   await transporter.sendMail({
     from: process.env.SMTP_FROM ?? `HAUSLINE <${process.env.SMTP_USER}>`,
@@ -777,7 +783,7 @@ export async function enviarCorreoEsperandoPagoGrupo({ correo, nombre, codigos, 
     html: plantillaCorreo({
       nombre, codigo: codigos[0], estado: null, estadoLabel: 'Esperando su pago', nota,
       urlSeguimiento: checkoutUrl, esNuevo: false, factura: null, fotos: [],
-      ctaTexto: 'Pagar y enviar comprobante', ctaUrl: checkoutUrl,
+      ctaTexto: tarjeta ? 'Ver mi pedido' : 'Pagar y enviar comprobante', ctaUrl: checkoutUrl,
     }),
   })
 }

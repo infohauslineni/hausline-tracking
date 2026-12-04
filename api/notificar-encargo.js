@@ -155,9 +155,9 @@ export default async function handler(request, response) {
   if (correoCliente) {
     try {
       if (encargos.length > 1) {
-        await enviarCorreoEsperandoPagoGrupo({ correo: correoCliente, nombre: encargos[0].cliente_nombre, codigos: encargos.map((s) => s.codigo), cantidad: encargos.length })
+        await enviarCorreoEsperandoPagoGrupo({ correo: correoCliente, nombre: encargos[0].cliente_nombre, codigos: encargos.map((s) => s.codigo), cantidad: encargos.length, tarjeta: encargos.some((s) => s.metodo_pago === 'tarjeta') })
       } else {
-        await enviarCorreoEsperandoPago({ correo: correoCliente, nombre: encargos[0].cliente_nombre, codigo: encargos[0].codigo, producto: encargos[0].producto })
+        await enviarCorreoEsperandoPago({ correo: correoCliente, nombre: encargos[0].cliente_nombre, codigo: encargos[0].codigo, producto: encargos[0].producto, tarjeta: encargos[0].metodo_pago === 'tarjeta' })
       }
       avisoCliente = true
     } catch (clienteError) {

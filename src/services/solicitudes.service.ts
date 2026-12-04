@@ -40,6 +40,9 @@ export type Solicitud = {
   imagen?: string | null
   cupon_codigo?: string | null
   descuento?: number | null
+  // Cómo eligió pagar en la tienda: transferencia (precio normal) o tarjeta (Pocket, con la
+  // comisión encima; el link de pago se le manda a mano). Sin la migración 202612030001: undefined.
+  metodo_pago?: 'transferencia' | 'tarjeta' | null
 }
 
 function requireSupabase() { if (!supabase) throw new Error('Supabase no está configurado.'); return supabase }
