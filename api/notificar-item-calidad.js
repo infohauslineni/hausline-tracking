@@ -1,5 +1,5 @@
 import { enviarCorreoItemEstado } from './_correo.js'
-import { subirArchivoDrive } from './_drive.js'
+import { subirFotosNuevasDrive } from './_drive.js'
 
 // Envía al cliente las fotos de CONTROL DE CALIDAD de UN producto. Lo dispara el trigger de
 // Supabase cuando el admin toca el botón "Enviar fotos de control de calidad" del producto
@@ -27,7 +27,7 @@ async function fotosCalidadItem(codigo, pedidoItemId, codigoProducto) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!base || !key || !pedidoItemId) return []
   const root = base.replace(/\/$/, '')
-  const url = `${root}/rest/v1/archivos_pedido?pedido_item_id=eq.${encodeURIComponent(pedidoItemId)}&tipo=eq.control_calidad&visible_cliente=eq.true&select=storage_path,nombre,mime_type,orden&order=orden`
+  const url = `${root}/rest/v1/archivos_pedido?pedido_item_id=eq.${encodeURIComponent(pedidoItemId)}&tipo=eq.control_calidad&visible_cliente=eq.true&select=id,storage_path,nombre,mime_type,orden&order=orden`
   let archivos = []
   try {
     const res = await fetch(url, { headers: { apikey: key, authorization: `Bearer ${key}`, accept: 'application/json' } })
@@ -43,7 +43,7 @@ async function fotosCalidadItem(codigo, pedidoItemId, codigoProducto) {
       const content = Buffer.from(await res.arrayBuffer())
       // Nombre "QC <código del producto>" (igual en el correo y en Drive).
       const baseQc = String(codigoProducto || codigo).trim()
-      fotos.push({ cid: `calidad-${i + 1}@hausline`, filename: `QC ${baseQc}${i ? ` ${i + 1}` : ''}.${extPorMime(a.mime_type)}`, content, contentType: a.mime_type || 'image/webp' })
+      fotos.push({ cid: `calidad-${i + 1}@hausline`, filename: `QC ${baseQc}${i ? ` ${i + 1}` : ''}.${extPorMime(a.mime_type)}`, content, contentType: a.mime_type || 'image/webp', archivoId: a.id })
     } catch { /* omitir */ }
   }
   return fotos
@@ -73,10 +73,7 @@ export default async function handler(request, response) {
     return response.status(502).json({ ok: false, error: 'No se pudo enviar el correo' })
   }
   // Archiva las fotos de ESE producto en la carpeta del pedido en Drive ("QC CL0002.webp").
-  let archivadas = 0
-  for (const f of fotos) {
-    try { await subirArchivoDrive({ codigo: ctx.codigo, fecha: ctx.fecha, filename: f.filename, data: f.content, mime: f.contentType }); archivadas++ }
-    catch (driveError) { console.error('notificar-item-calidad: Drive', driveError?.message) }
-  }
+  // Solo las fotos que todavía no están en Drive: reenviar el QC no las repite.
+  const archivadas = (await subirFotosNuevasDrive({ codigo: ctx.codigo, fecha: ctx.fecha, fotos }).catch(() => ({ subidas: [] }))).subidas.length
   return response.status(200).json({ ok: true, sent: ctx.correo, producto: record.producto, fotos: fotos.length, archivadas })
 }

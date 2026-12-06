@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { ESTADO_LABEL, enviarCorreoPedido, enviarCorreoCancelacion, enviarCorreoBienvenida, enviarCorreoReembolsoAdmin, enviarCorreoReembolsoRechazado, enviarCorreoReembolsoRecibido, enviarCorreoReembolsoAprobado, enviarCorreoReembolsoDecisionAdmin, enviarCorreoEncargoPorVencer, enviarCorreoVentaInmediata } from './_correo.js'
 import { facturaPdfBuffer } from './_factura-pdf.js'
-import { subirFacturaDrive, subirArchivoDrive, mesCarpeta } from './_drive.js'
+import { subirFacturaDrive, subirArchivoDrive, subirFotosNuevasDrive, mesCarpeta } from './_drive.js'
 import { cerrarEmail, reservarEmail } from './_email-eventos.js'
 import { automatizaciones, historiaEntregaInmediata, pedirResenasAhora } from './_automatico.js'
 import { hacerRespaldo } from './_respaldo.js'
@@ -51,7 +51,7 @@ export async function obtenerFotosCalidad(codigo, tipo = 'control_calidad', { in
 
   const url = `${root}/rest/v1/pedidos`
     + `?codigo=eq.${encodeURIComponent(codigo)}`
-    + `&select=fecha_pedido,archivos_pedido(storage_path,nombre,mime_type,orden,tipo,visible_cliente,pedido_item_id),pedido_items(id,codigo_producto,producto,precio_unitario)`
+    + `&select=fecha_pedido,archivos_pedido(id,storage_path,nombre,mime_type,orden,tipo,visible_cliente,pedido_item_id),pedido_items(id,codigo_producto,producto,precio_unitario)`
     + `&limit=1`
 
   let pedido = null
@@ -94,6 +94,7 @@ export async function obtenerFotosCalidad(codigo, tipo = 'control_calidad', { in
         filename: tipo === 'control_calidad' ? nombreQc(baseQc, nQc, ext) : `${codigo} - ${etiqueta} ${i + 1}.${ext}`,
         content,
         contentType: a.mime_type || 'image/webp',
+        archivoId: a.id,
       })
     } catch (error) {
       console.error('obtenerFotosCalidad: error descarga', error?.message)
@@ -504,7 +505,7 @@ async function archivarDriveManual(response, body, authorization) {
   try { const r = await archivarComprobantesCliente(admin, codigo); archivos.push(...r.archivos) } catch (e) { console.error('archivar-drive: comprobantes del cliente', e?.message) }
   try {
     const { fotos, fecha: fechaFotos } = await obtenerFotosCalidad(codigo, 'control_calidad', { incluirItems: true })
-    for (const f of fotos) { await subirArchivoDrive({ codigo, fecha: fechaFotos || pedido.fecha_pedido, filename: f.filename, data: f.content, mime: f.contentType }); archivos.push(f.filename) }
+    const r = await subirFotosNuevasDrive({ codigo, fecha: fechaFotos || pedido.fecha_pedido, fotos, estricto: true }); archivos.push(...r.subidas)
   } catch (e) { console.error('archivar-drive: fotos de calidad', e?.message) }
   return response.status(200).json({ ok: true, archivos, carpeta: `HAUSLINE Facturas / ${mesCarpeta(pedido.fecha_pedido)} / ${codigo}` })
 }
@@ -568,15 +569,8 @@ async function reenviarFotosEtapa(request, response, body, authorization) {
 
   // Archiva las MISMAS fotos en la carpeta del pedido en Drive (igual que el flujo normal).
   // Best-effort: si falla, no rompe el envío del correo.
-  let fotosArchivadas = 0
-  for (const f of fotos) {
-    try {
-      await subirArchivoDrive({ codigo, fecha: fechaFotos, filename: f.filename, data: f.content, mime: f.contentType })
-      fotosArchivadas++
-    } catch (driveError) {
-      console.error('reenviar-fotos: no se pudo archivar en Drive', driveError?.message)
-    }
-  }
+  // Solo las que todavía no están en Drive (no se repiten al reenviar).
+  const fotosArchivadas = (await subirFotosNuevasDrive({ codigo, fecha: fechaFotos, fotos }).catch(() => ({ subidas: [] }))).subidas.length
 
   // Deja guardado que las fotos de control de calidad del pedido ya se enviaron, para que el
   // botón del panel quede en "ya enviadas" aunque se recargue. Best-effort: si la columna aún
@@ -1116,15 +1110,8 @@ async function procesarAvisoPedido(body, response) {
 
   // Archiva las MISMAS fotos de control de calidad en la carpeta del pedido en Drive,
   // junto a las facturas. Best-effort: si falla, no rompe el aviso.
-  let fotosArchivadas = 0
-  for (const f of fotos) {
-    try {
-      await subirArchivoDrive({ codigo: record.codigo, fecha: fechaFotos, filename: f.filename, data: f.content, mime: f.contentType })
-      fotosArchivadas++
-    } catch (driveError) {
-      console.error('drive: no se pudo archivar la foto de calidad', driveError?.message)
-    }
-  }
+  // Solo las que todavía no están en Drive (no se repiten).
+  const fotosArchivadas = (await subirFotosNuevasDrive({ codigo: record.codigo, fecha: fechaFotos, fotos }).catch(() => ({ subidas: [] }))).subidas.length
 
   // Si este correo llevó las fotos de control de calidad del pedido, deja guardado que ya se
   // enviaron (para que el botón del panel quede en "ya enviadas"). Best-effort vía REST con la

@@ -80,3 +80,37 @@ export async function subirFacturaDrive({ codigo, fecha, filename, pdf }) {
 
   return enviarADrive(url, body)
 }
+
+// Fotos (control de calidad) a Drive SIN repetir: cada foto de archivos_pedido que ya se subió
+// queda marcada (archivos_pedido.drive_at) y no se vuelve a subir aunque se reenvíe el correo.
+// `fotos` = [{ archivoId, filename, content, contentType }]. Si la columna aún no existe (SQL sin
+// aplicar), sube todas como antes. Lanza el error de Drive solo si `estricto` (botón manual).
+export async function subirFotosNuevasDrive({ codigo, fecha, fotos, estricto = false }) {
+  const base = (process.env.SUPABASE_URL || '').replace(/\/$/, '')
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const h = { apikey: key, authorization: `Bearer ${key}` }
+  const ids = fotos.map((f) => f.archivoId).filter(Boolean)
+  let yaSubidas = new Set()
+  if (base && key && ids.length) {
+    try {
+      const r = await fetch(`${base}/rest/v1/archivos_pedido?id=in.(${ids.map(encodeURIComponent).join(',')})&drive_at=not.is.null&select=id`, { headers: h })
+      if (r.ok) yaSubidas = new Set((await r.json()).map((x) => x.id))
+    } catch { /* sin marca: se suben todas */ }
+  }
+  const subidas = [], omitidas = []
+  for (const f of fotos) {
+    if (f.archivoId && yaSubidas.has(f.archivoId)) { omitidas.push(f.filename); continue }
+    try {
+      const res = await subirArchivoDrive({ codigo, fecha, filename: f.filename, data: f.content, mime: f.contentType })
+      if (res?.skipped) continue
+      subidas.push(f.filename)
+      if (base && key && f.archivoId) {
+        await fetch(`${base}/rest/v1/archivos_pedido?id=eq.${encodeURIComponent(f.archivoId)}`, { method: 'PATCH', headers: { ...h, 'content-type': 'application/json', prefer: 'return=minimal' }, body: JSON.stringify({ drive_at: new Date().toISOString() }) }).catch(() => null)
+      }
+    } catch (e) {
+      console.error('drive: foto no archivada', f.filename, e?.message)
+      if (estricto) throw e
+    }
+  }
+  return { subidas, omitidas }
+}
