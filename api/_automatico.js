@@ -11,7 +11,7 @@
 // A los CLIENTES solo se les escribe de 9 a. m. a 8 p. m. (hora de Nicaragua).
 import { createClient } from '@supabase/supabase-js'
 import { ESTADO_LABEL } from './_correo.js'
-import { enviarCorreoBajaPrecio, enviarCorreoCarritoAbandonado, enviarCorreoAvisoGastosFijos, enviarCorreoNovedades, enviarCorreoRedes, enviarCorreoRecompra, enviarCorreoRecordatorioResena, enviarCorreoRecordatorioSaldo, enviarCorreoReporteDiario } from './_correo-auto.js'
+import { enviarCorreoAvisoTemporada, enviarCorreoBajaPrecio, enviarCorreoCarritoAbandonado, enviarCorreoAvisoGastosFijos, enviarCorreoNovedades, enviarCorreoRedes, enviarCorreoRecompra, enviarCorreoRecordatorioResena, enviarCorreoRecordatorioSaldo, enviarCorreoReporteDiario } from './_correo-auto.js'
 import { cerrarEmail, reservarEmail } from './_email-eventos.js'
 import { hacerRespaldo } from './_respaldo.js'
 import { gastosFijosDeManana } from './_fondo.js'
@@ -374,6 +374,33 @@ async function campanaRedes(db) {
   return enviados
 }
 
+// AVISO DE TEMPORADA ALTA (Navidad 2026): el 7 de diciembre (o el 8 si no alcanzó), en horario de
+// clientes, un correo a cada cliente con pedidos que todavía vienen en camino. Una vez por cliente
+// (aunque tenga varios pedidos), de a 25 por vuelta.
+const TEMPORADA = { id: 'navidad-2026', desde: '2026-12-07', hasta: '2026-12-08' }
+const ESTADOS_EN_CAMINO = ['pedido_confirmado', 'en_preparacion', 'control_calidad', 'etiqueta_creada', 'despachado', 'transito_internacional', 'recibido_estados_unidos', 'transito_nicaragua', 'llego_nicaragua']
+async function avisoTemporada(db) {
+  const hoy = fechaNic()
+  if (hoy < TEMPORADA.desde || hoy > TEMPORADA.hasta || !horarioCliente()) return 0
+  const { data, error } = await db.from('pedidos').select('codigo, fecha_pedido, clientes(nombre, correo)').in('estado', ESTADOS_EN_CAMINO).order('fecha_pedido', { ascending: true }).limit(1000)
+  if (error) throw new Error(error.message)
+  const vistos = new Set()
+  let n = 0
+  for (const p of data ?? []) {
+    const cli = uno(p.clientes)
+    const correo = String(cli?.correo ?? '').trim().toLowerCase()
+    if (!correo || esDelDueno(correo) || vistos.has(correo)) continue
+    vistos.add(correo)
+    if (n >= NOV_POR_VUELTA) break
+    // Candado estricto: si no se pudo registrar el envío, no se manda (así nunca se repite).
+    const reserva = await reservarEmail({ clave: `temporada:${TEMPORADA.id}:${correo}`, tipo: "aviso_temporada", codigo: p.codigo, destinatario: correo })
+    if (reserva.duplicado || !reserva.id) continue
+    try { await enviarCorreoAvisoTemporada({ correo, nombre: cli?.nombre ?? null, codigo: p.codigo }); await cerrarEmail(reserva.id); n++ }
+    catch (e) { await cerrarEmail(reserva.id, e?.message || "error"); console.error("auto aviso temporada: falló", correo, e?.message) }
+  }
+  return n
+}
+
 // AVISO DE GASTOS FIJOS: un día antes de cada gasto fijo (en horario de 9 a 20 h) le llega al
 // dueño un correo con lo que se paga mañana y si el fondo está completo o cuánto falta. Uno por día.
 async function avisoGastosFijos(db) {
@@ -497,6 +524,7 @@ export async function automatizaciones() {
   await paso('respaldo', respaldoSemanal)
   await paso('novedades', novedades)
   await paso('campana_redes', campanaRedes)
+  await paso('aviso_temporada', avisoTemporada)
   await paso('aviso_gastos_fijos', avisoGastosFijos)
   await paso('historia_ei', () => historiaEntregaInmediata())
   return res

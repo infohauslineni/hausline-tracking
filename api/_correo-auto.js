@@ -256,3 +256,18 @@ export async function enviarCorreoHistoriaEI({ to, fecha, productos, imagenes })
     attachments: fotos.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType, cid: f.cid })),
   })
 }
+
+// AVISO DE TEMPORADA ALTA (Navidad 2026): a los clientes con pedidos en camino, una sola vez.
+export async function enviarCorreoAvisoTemporada({ correo, nombre, codigo }) {
+  const base = baseTienda()
+  const url = `${base}/pedido/?c=${encodeURIComponent(codigo)}`
+  const nota = 'Por la temporada alta y las festividades navideñas, las paqueterías y aduanas están trabajando con un volumen mayor al habitual y algunos pedidos presentan retrasos en su tránsito.'
+    + '<br><br>Su pedido sigue en proceso. Le avisaremos por correo de cada avance y puede consultar su estado en cualquier momento con su código de seguimiento.'
+    + '<br><br>Le agradecemos su paciencia y comprensión. Si tiene alguna consulta, con gusto le atendemos por WhatsApp.'
+  const n = primerNombre(nombre)
+  await transporteSmtp().sendMail({
+    from: remitente(), to: correo,
+    subject: `${n ? `${n}, a` : 'A'}viso sobre los tiempos de entrega en temporada navideña`,
+    html: plantillaCorreo({ nombre, codigo, estado: null, estadoLabel: 'Temporada alta navideña', nota, urlSeguimiento: url, esNuevo: false, factura: null, fotos: [], ctaTexto: 'Ver mi pedido', ctaUrl: url, pedirResena: false, kicker: 'Aviso importante', pie: 'Aviso de HAUSLINE' }),
+  })
+}
