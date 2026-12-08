@@ -18,7 +18,7 @@ import { ClienteBuscador } from '../../components/clientes/ClienteBuscador'
 import { autoSincronizarCatalogo, listarProductos, obtenerTipoCambio } from '../../services/comercial.service'
 import { cuponActivoDeCliente, registrarUsoCupon, validarCupon } from '../../services/cupones.service'
 import { type FacturaData } from '../../services/factura.service'
-import { crearPedido, ENVIO_RAPIDO_RECARGO } from '../../services/pedidos.service'
+import { crearPedido, ENVIO_RAPIDO_RECARGO, marcarCambioGarantia } from '../../services/pedidos.service'
 import type { Cliente, Cupon, EstadoPedido, Producto } from '../../types/domain'
 
 // Descuento aplicado al pedido: un cupón validado, la sugerencia del cliente, o uno manual.
@@ -42,6 +42,11 @@ type PrefillStock = {
   abono?: number
 }
 
+// CAMBIO POR GARANTÍA (viene del pedido original con defecto de fábrica): mismo cliente, código
+// nuevo, y lo que ya pagó por el producto queda como crédito. Si el modelo nuevo cuesta más, paga
+// solo la diferencia; si cuesta igual o menos, el pedido queda en $0.
+type PrefillCambio = { pedidoId: string; codigo: string; clienteId: string; credito: number; producto: string }
+
 const itemSchema = z.object({ producto: z.string(), producto_id: z.string(), proveedor_id: z.string(), codigo_producto: z.string().trim().min(1, 'Indica el código del producto.'), marca: z.string(), categoria: z.string(), talla: z.string(), color: z.string(), cantidad: z.number().int().min(1), precio_unitario: z.number().min(0, 'Precio inválido.'), precio_compra: z.number().min(0), envio_internacional: z.number().min(0), costo_delivery: z.number().min(0), otros_gastos: z.number().min(0), notas: z.string() })
 const schema = z.object({ cliente_id: z.string().uuid('Selecciona un cliente.'), estado: z.enum(['pedido_confirmado','en_preparacion','control_calidad','etiqueta_creada','despachado','transito_internacional','recibido_estados_unidos','transito_nicaragua','llego_nicaragua','disponible_entrega','pagado','empaquetado','entregado','cancelado','incidencia']), fecha_pedido: z.string().min(1), fecha_estimada: z.string(), abono: z.number().min(0), metodo_pago: z.string(), notas_internas: z.string(), notas_publicas: z.string(), envio_rapido: z.boolean(), items: z.array(itemSchema).min(1) })
 type FormValues = z.infer<typeof schema>
@@ -52,6 +57,7 @@ export function NuevoPedidoPage() {
   const location = useLocation()
   // Si venimos de "Apartar" desde Inventario, este objeto trae el producto de stock a convertir.
   const prefill = (location.state as { prefill?: PrefillStock } | null)?.prefill ?? null
+  const cambio = (location.state as { cambio?: PrefillCambio } | null)?.cambio ?? null
   const [clientes, setClientes] = useState<Cliente[]>(isSupabaseConfigured ? [] : DEMO_CLIENTES)
   const [productos, setProductos] = useState<Producto[]>([])
   const [quickOpen, setQuickOpen] = useState(false)
@@ -126,6 +132,17 @@ export function NuevoPedidoPage() {
     setValue('items.0.precio_compra', prefill.precio_compra)
   }, [prefill, setValue])
 
+  // Cambio por garantía: cliente, notas y crédito ya puestos.
+  useEffect(() => {
+    if (!cambio) return
+    setValue('cliente_id', cambio.clienteId, { shouldValidate: true })
+    setValue('estado', 'pedido_confirmado')
+    setValue('metodo_pago', 'Cambio por garantía')
+    setValue('notas_internas', `Cambio por garantía (defecto de fábrica) del pedido ${cambio.codigo} · ${cambio.producto}`)
+    setValue('notas_publicas', `Cambio por garantía de su pedido ${cambio.codigo}.`)
+    setCuponAplicado({ codigo: `Cambio por garantía ${cambio.codigo}`, tipo: 'monto', valor: cambio.credito })
+  }, [cambio, setValue])
+
   const selectProduct = (index: number, productId: string) => {
     const product = productos.find((item) => item.id === productId)
     setValue(`items.${index}.producto_id`, productId)
@@ -177,6 +194,7 @@ export function NuevoPedidoPage() {
         abono: values.abono > 0 ? { cuentaId: ingresoAbono.cuentaId, montoCuenta: ingresoAbono.montoCuenta } : undefined,
       }, prefill ? { desdeInversion: prefill.inversionId } : undefined)
       // El cupón solo se "quema" si el cliente pagó (hubo abono). Si no transfirió, sigue vivo.
+      if (cambio) { try { await marcarCambioGarantia(cambio.pedidoId, created.codigo) } catch { toast.error(`El pedido ${created.codigo} se creó, pero no se pudo anotar en ${cambio.codigo}.`) } }
       if (cuponAplicado?.id && values.abono > 0) { try { await registrarUsoCupon(cuponAplicado.id) } catch { /* no crítico */ } }
       toast.success('Pedido creado correctamente.')
       const cliente = clientes.find((client) => client.id === values.cliente_id)
@@ -202,8 +220,9 @@ export function NuevoPedidoPage() {
   return <div className="mx-auto max-w-5xl">
     <Volver destino="/pedidos" />
     {!isSupabaseConfigured && <div className="preview-banner"><strong>Vista previa local:</strong> el formulario valida y calcula, pero no persiste hasta conectar Supabase.</div>}
+    {cambio && <div className="mb-4 rounded-xl border border-accent/30 bg-accent/[.06] p-3 text-[12px] leading-5 text-accent"><strong>Cambio por garantía de {cambio.codigo}:</strong> el cliente ya está elegido y lo que pagó por <strong>{cambio.producto}</strong> (US$ {cambio.credito.toFixed(2)}) queda como crédito. Escribí el código del modelo nuevo: si cuesta más, el saldo es solo la diferencia; si cuesta igual o menos, queda en $0. Se crea con un código HS nuevo y le llegan al cliente los correos de siempre.</div>}
     {prefill && <div className="mb-4 rounded-xl border border-accent/30 bg-accent/[.06] p-3 text-[12px] leading-5 text-accent"><strong>Apartado de compra libre:</strong> estás convirtiendo <strong>{prefill.producto}</strong> en un pedido normal (con su código, control de calidad y estados). Elegí el cliente; el abono ya viene con el 50%. El costo no se descuenta otra vez (su pago al proveedor se lleva en Compras libres); al guardar, la compra queda ligada a este pedido.</div>}
-    <div><p className="eyebrow">Nuevo registro</p><h1 className="page-title">Registrar venta y pedido</h1><p className="page-subtitle">Guarda la venta una sola vez; el código público HS se genera automáticamente.</p></div>
+    <div><p className="eyebrow">Nuevo registro</p><h1 className="page-title">{cambio ? 'Cambio por garantía' : 'Registrar venta y pedido'}</h1><p className="page-subtitle">Guarda la venta una sola vez; el código público HS se genera automáticamente.</p></div>
     <form onSubmit={handleSubmit(submit)} className="mt-7 space-y-5">
       <section className="form-section"><SectionTitle number="01" title="Cliente y estado" /><div className="form-grid mt-5"><div className="form-field sm:col-span-2"><span>Cliente</span><div className="flex gap-2"><input type="hidden" {...register('cliente_id')} /><ClienteBuscador clientes={clientes} valor={clienteId ?? ''} onElegir={(id) => setValue('cliente_id', id, { shouldValidate: true, shouldDirty: true })} /><button type="button" className="subtle-button shrink-0 px-3" onClick={() => setQuickOpen((value) => !value)}><UserPlus size={17} /><span className="hidden sm:inline">Nuevo</span></button></div>{!clienteId && <button type="button" className="mt-2 inline-flex min-h-9 items-center gap-1.5 self-start rounded-lg border border-dashed border-line px-3 text-xs font-semibold text-muted hover:border-accent hover:text-accent" onClick={() => void elegirSinNombre()}><UserX size={14} /> No sé el nombre · vender así</button>}{errors.cliente_id && <small>{errors.cliente_id.message}</small>}</div>
         {quickOpen && <div className="col-span-full grid gap-3 rounded-xl border border-accent/15 bg-accent/[0.035] p-3 sm:grid-cols-2"><input className="simple-input" placeholder="Nombre completo" value={quick.nombre} onChange={(e) => setQuick({ ...quick, nombre: e.target.value })} /><input className="simple-input" placeholder="WhatsApp" value={quick.whatsapp} onChange={(e) => setQuick({ ...quick, whatsapp: e.target.value })} /><input className="simple-input" type="email" inputMode="email" autoComplete="email" placeholder="Correo (para la factura)" value={quick.correo} onChange={(e) => setQuick({ ...quick, correo: e.target.value })} /><select className="simple-input" value={quick.departamento} onChange={(e) => setQuick({ ...quick, departamento: e.target.value })}><option value="">Departamento (define el envío)…</option>{DEPARTAMENTOS_NI.map((depto) => <option key={depto} value={depto}>{depto}</option>)}</select><button type="button" className="primary-button col-span-full px-4 sm:col-auto" onClick={() => void createQuickClient()}>Crear cliente</button></div>}

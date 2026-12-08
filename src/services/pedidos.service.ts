@@ -947,3 +947,19 @@ export async function repartirEnvioPedidos(lineas: LineaEnvioLote[], pedidos: Pe
   invalidateComercial()
   return resultado
 }
+
+// CAMBIO POR GARANTÍA: el pedido original (con defecto de fábrica) queda anotado con el código
+// del pedido nuevo que se le manda al cliente. [CAMBIO_GARANTIA:HSnuevo] en las notas internas.
+export async function marcarCambioGarantia(pedidoOriginalId: string, codigoNuevo: string) {
+  const client = requireSupabase()
+  const { data } = await client.from('pedidos').select('notas_internas').eq('id', pedidoOriginalId).maybeSingle()
+  const previas = String(data?.notas_internas ?? '').trim()
+  const marca = `[CAMBIO_GARANTIA:${codigoNuevo}] Cambio por defecto de fábrica: se envió el pedido ${codigoNuevo}.`
+  const { error } = await client.from('pedidos').update({ notas_internas: previas ? `${previas}\n${marca}` : marca }).eq('id', pedidoOriginalId)
+  if (error) throw error
+}
+export const cambioGarantiaDe = (notas?: string | null) => String(notas ?? '').match(/\[CAMBIO_GARANTIA:([^\]]+)\]/)?.[1] ?? null
+export async function idPedidoPorCodigo(codigo: string): Promise<string | null> {
+  const { data } = await requireSupabase().from('pedidos').select('id').eq('codigo', codigo.trim().toUpperCase()).maybeSingle()
+  return (data?.id as string | undefined) ?? null
+}
