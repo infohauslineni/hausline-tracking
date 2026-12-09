@@ -811,6 +811,10 @@ export async function enviarCorreoRetraso({ correo, nombre, codigo, estado }) {
 // Frase (al cliente) que explica el motivo de la cancelación. Espejo de MOTIVO_CANCELACION_RAZON
 // en src/constants/orders.ts (los api son JS independientes, no importan el TS de la app).
 const MOTIVO_CANCELACION_RAZON = {
+  sin_explicacion: '',
+  proveedor_no_envio: '',
+  otro_devolucion: '',
+  demora: 'no podremos entregarlo en el tiempo que le prometimos',
   no_disponible: 'el producto que eligió ya no está disponible con el proveedor',
   sin_venta: 'el producto que eligió ya no lo tenemos a la venta',
   no_entregado: 'su paquete no pudo entregarse',
@@ -825,10 +829,13 @@ const POLITICA_DEVOLUCION = 'El reembolso se procesa en un plazo de 1 a 3 días 
 // `enlaceDatos`: HAUSLINE necesita la cuenta del cliente para devolverle el dinero → el correo
 // se la pide y el botón lleva al formulario (hauslineshopni.es/reembolso/?t=…).
 export async function enviarCorreoCancelacion({ correo, nombre, codigo, motivo, monto, enlaceDatos }) {
-  const razon = MOTIVO_CANCELACION_RAZON[motivo] || MOTIVO_CANCELACION_RAZON.otro
+  const razon = motivo in MOTIVO_CANCELACION_RAZON ? MOTIVO_CANCELACION_RAZON[motivo] : MOTIVO_CANCELACION_RAZON.otro
   const hayReembolso = (Number(monto) || 0) > 0
   const urlSeguimiento = urlPedidoCuenta(codigo)
-  let nota = `Lamentamos informarle que su pedido <strong>${esc(codigo)}</strong> fue cancelado porque ${razon}.`
+  // Sin explicación (razón vacía): solo que no se pudo completar, con disculpas.
+  let nota = razon
+    ? `Lamentamos informarle que su pedido <strong>${esc(codigo)}</strong> fue cancelado porque ${razon}.`
+    : `Lamentamos informarle que no podremos completar su pedido <strong>${esc(codigo)}</strong>, por lo que fue cancelado. Le pedimos disculpas por el inconveniente.`
   if (enlaceDatos) nota += ` Vamos a devolverle <strong>${montoUSD(monto)}</strong>. Para hacerlo necesitamos los datos de su cuenta bancaria: toque el botón <strong>Enviar datos para la devolución</strong> y complete el banco, el número de cuenta y el nombre del titular. Apenas los recibamos hacemos la transferencia; se procesa en 1 a 3 días hábiles.`
   else if (hayReembolso) nota += ` Ya iniciamos la <strong>devolución de ${montoUSD(monto)}</strong> que había pagado. ${POLITICA_DEVOLUCION}`
   nota += ' Cualquier duda quedamos a la orden y gracias por su comprensión.'

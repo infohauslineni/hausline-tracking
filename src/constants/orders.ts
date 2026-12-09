@@ -147,20 +147,29 @@ export function mensajeWhatsAppEstado(estado: EstadoPedido, data: { nombre?: str
 // Motivos por los que se cancela un pedido. Los que llevan `devolucion: true` implican
 // devolverle el dinero al cliente (reembolso): producto que ya no está disponible con el
 // proveedor, producto que dejamos de vender, o el paquete que la agencia no entregó/perdió.
-export type MotivoCancelacion = 'no_disponible' | 'sin_venta' | 'no_entregado' | 'cliente_cancelo' | 'otro'
+export type MotivoCancelacion = 'sin_explicacion' | 'proveedor_no_envio' | 'no_disponible' | 'sin_venta' | 'no_entregado' | 'demora' | 'cliente_cancelo' | 'otro_devolucion' | 'otro'
 export const MOTIVOS_CANCELACION: { value: MotivoCancelacion; label: string; devolucion: boolean }[] = [
+  { value: 'sin_explicacion', label: 'Cancelar sin dar explicación — devolución', devolucion: true },
+  { value: 'proveedor_no_envio', label: 'El proveedor no envió el producto — devolución (al cliente no se le explica)', devolucion: true },
   { value: 'no_disponible', label: 'El producto ya no está disponible — devolución', devolucion: true },
   { value: 'sin_venta', label: 'Ya no lo tenemos a la venta — devolución', devolucion: true },
   { value: 'no_entregado', label: 'Paquete no entregado / pérdida — devolución', devolucion: true },
+  { value: 'demora', label: 'Demora mayor a la prometida — devolución', devolucion: true },
   { value: 'cliente_cancelo', label: 'El cliente canceló', devolucion: false },
-  { value: 'otro', label: 'Otro motivo', devolucion: false },
+  { value: 'otro_devolucion', label: 'Otro motivo — con devolución (sin explicación al cliente)', devolucion: true },
+  { value: 'otro', label: 'Otro motivo — sin devolución', devolucion: false },
 ]
 export const motivoCancelacionLabel = (motivo?: string | null) =>
   MOTIVOS_CANCELACION.find((item) => item.value === motivo)?.label ?? (motivo || null)
 
 // Frase (dirigida al cliente) que explica por qué se canceló, según el motivo. Se usa tanto
 // en el WhatsApp como en el correo de cancelación para que el mensaje diga el motivo real.
+// '' = sin explicación: el mensaje solo dice que no se pudo completar el pedido.
 export const MOTIVO_CANCELACION_RAZON: Record<MotivoCancelacion, string> = {
+  sin_explicacion: '',
+  proveedor_no_envio: '',
+  otro_devolucion: '',
+  demora: 'no podremos entregarlo en el tiempo que le prometimos',
   no_disponible: 'el producto que eligió ya no está disponible con el proveedor',
   sin_venta: 'el producto que eligió ya no lo tenemos a la venta',
   no_entregado: 'su paquete no pudo entregarse',
@@ -183,7 +192,9 @@ export function mensajeWhatsAppReaparicion(data: { nombre?: string | null; codig
 export function mensajeWhatsAppCancelacion(data: { nombre?: string | null; codigo: string; motivo: MotivoCancelacion; monto?: number }) {
   const razon = MOTIVO_CANCELACION_RAZON[data.motivo] ?? MOTIVO_CANCELACION_RAZON.otro
   const monto = Math.max(0, Number(data.monto || 0))
-  const partes = [`Hola${data.nombre ? `, ${data.nombre}` : ''}. Lamentamos informarle que su pedido ${data.codigo} fue cancelado porque ${razon}.`]
+  const partes = [razon
+    ? `Hola${data.nombre ? `, ${data.nombre}` : ''}. Lamentamos informarle que su pedido ${data.codigo} fue cancelado porque ${razon}.`
+    : `Hola${data.nombre ? `, ${data.nombre}` : ''}. Lamentamos informarle que no podremos completar su pedido ${data.codigo}, por lo que fue cancelado. Le pedimos disculpas por el inconveniente.`]
   if (monto > 0) partes.push(`Ya iniciamos la *devolución de US$ ${monto.toFixed(2)}* que había pagado. ${POLITICA_DEVOLUCION}`)
   partes.push('Cualquier duda quedamos a la orden. Gracias por su comprensión.')
   return partes.join('\n\n')

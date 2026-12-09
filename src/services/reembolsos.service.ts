@@ -50,7 +50,7 @@ export async function pedirDatosReembolso(pedidoId: string, monto: number, motiv
   return String(data)
 }
 export function mensajeWhatsAppPedirCuenta(d: { nombre?: string | null; codigo: string; monto: number; razon: string; token: string }) {
-  return `Hola${d.nombre ? `, ${d.nombre}` : ''}. Lamentamos informarle que su pedido ${d.codigo} fue cancelado porque ${d.razon}.\n\nVamos a devolverle *US$ ${d.monto.toFixed(2)}*. Para hacer la transferencia necesitamos los datos de su cuenta bancaria (banco, número de cuenta y nombre del titular). Puede enviarlos aquí:\n${linkDatosReembolso(d.token)}\n\nApenas los recibamos hacemos la transferencia (1 a 3 días hábiles). Gracias por su comprensión.`
+  return `Hola${d.nombre ? `, ${d.nombre}` : ''}. ${d.razon ? `Lamentamos informarle que su pedido ${d.codigo} fue cancelado porque ${d.razon}.` : `Lamentamos informarle que no podremos completar su pedido ${d.codigo}, por lo que fue cancelado. Le pedimos disculpas por el inconveniente.`}\n\nVamos a devolverle *US$ ${d.monto.toFixed(2)}*. Para hacer la transferencia necesitamos los datos de su cuenta bancaria (banco, número de cuenta y nombre del titular). Puede enviarlos aquí:\n${linkDatosReembolso(d.token)}\n\nApenas los recibamos hacemos la transferencia (1 a 3 días hábiles). Gracias por su comprensión.`
 }
 
 export const ETAPA_REEMBOLSO_LABEL: Record<SolicitudReembolso['etapa'], string> = {
