@@ -1113,7 +1113,9 @@ async function procesarAvisoPedido(body, response) {
   try {
     // Disponible: dirección guardada + envío predeterminado + total con envío y botón para confirmar.
     const entrega = estado === 'disponible_entrega' ? await datosEntregaCorreo(record.codigo, factura).catch((e) => { console.error('entrega correo:', e?.message); return null }) : null
-    await enviarCorreoPedido({ correo, nombre, codigo: record.codigo, estado, esNuevo, factura, fotos, pedirResena, entrega })
+    // Producto original (comprado en una tienda en línea): el correo no habla de control de calidad.
+    const original = record.es_original ? { tienda: record.tienda_original || null } : null
+    await enviarCorreoPedido({ correo, nombre, codigo: record.codigo, estado, esNuevo, factura, fotos, pedirResena, entrega, original })
   } catch (sendError) {
     await cerrarEmail(reserva.id, sendError?.message || 'error de envío')
     return response.status(502).json({ ok: false, error: 'No se pudo enviar el correo' })

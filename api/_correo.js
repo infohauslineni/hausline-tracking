@@ -242,12 +242,18 @@ const ETAPA_BASE = {
   recibido_estados_unidos: 'transito_internacional', transito_nicaragua: 'transito_internacional',
   llego_nicaragua: 'llego_nicaragua', disponible_entrega: 'disponible_entrega', pagado: 'pagado', empaquetado: 'empaquetado', entregado: 'entregado',
 }
-function indiceEtapa(estado) {
+// Pedido ORIGINAL (producto comprado para el cliente en una tienda oficial en línea): no pasa por
+// control de calidad y la preparación se llama "Compra en tienda oficial".
+const COMPRA_ORIGINAL = 'Compra en tienda oficial'
+const TIMELINE_ORIGINAL = TIMELINE.filter((t) => t.base !== 'control_calidad').map((t) => (t.base === 'en_preparacion' ? { ...t, label: COMPRA_ORIGINAL } : t))
+const comprandoOriginal = (estado, original) => Boolean(original) && ['en_preparacion', 'control_calidad'].includes(ETAPA_BASE[estado] || estado)
+function indiceEtapa(estado, original = false) {
   let base = ETAPA_BASE[estado] || estado
   // El pago no es un paso visible en la barra: un pedido "pagado" se ubica en "Disponible
   // para entrega" (el titular/label del correo de pago sí se conservan, ver tituloEstado).
   if (base === 'pagado') base = 'disponible_entrega'
-  return TIMELINE.findIndex((t) => t.base === base)
+  if (original && base === 'control_calidad') base = 'en_preparacion'
+  return (original ? TIMELINE_ORIGINAL : TIMELINE).findIndex((t) => t.base === base)
 }
 
 // Titular editorial (serif) según la etapa. Se busca por la etapa base.
@@ -264,8 +270,9 @@ const HEADLINE = {
   cancelado: 'Su pedido fue cancelado',
   incidencia: 'Su pedido requiere atención',
 }
-export function tituloEstado(estado) {
+export function tituloEstado(estado, original = false) {
   const base = ETAPA_BASE[estado] || estado
+  if (comprandoOriginal(estado, original)) return 'Estamos comprando su producto original'
   return HEADLINE[base] || 'Actualización de su pedido'
 }
 
@@ -275,16 +282,17 @@ export function tituloEstado(estado) {
 // Arriba: etiqueta de la etapa actual + "Etapa N / M". Los colores llevan clases para
 // invertirse en modo oscuro (ver el <style>). Devuelve '' en cancelado/incidencia y
 // cuando no hay etapa (p.ej. el aviso de bodega): índice -1.
-export function bloqueTimeline(estado) {
-  const idx = indiceEtapa(estado)
+export function bloqueTimeline(estado, original = false) {
+  const lista = original ? TIMELINE_ORIGINAL : TIMELINE
+  const idx = indiceEtapa(estado, original)
   if (idx < 0) return ''
-  const total = TIMELINE.length
+  const total = lista.length
   const pasos = idx + 1
   const pct = Math.max(6, Math.round((pasos / total) * 100)) // mínimo visible en la 1.ª etapa
   return `
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
             <tr>
-              <td class="t-primary" style="font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#0b0f19;line-height:1.3;">${esc(TIMELINE[idx].label)}</td>
+              <td class="t-primary" style="font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#0b0f19;line-height:1.3;">${esc(lista[idx].label)}</td>
               <td style="text-align:right;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#aeb4bb;white-space:nowrap;vertical-align:bottom;">Etapa ${pasos} / ${total}</td>
             </tr>
             <tr><td colspan="2" style="padding-top:11px;">
@@ -327,7 +335,7 @@ function bloqueResena(codigo) {
 }
 
 // `kicker` y `pie`: textos del encabezado y del pie para correos que NO son de un pedido (campañas).
-export function plantillaCorreo({ nombre, codigo, estado, estadoLabel, nota, urlSeguimiento, esNuevo, factura, fotos, ctaTexto, ctaUrl, pedirResena, kicker: kickerPropio, pie }) {
+export function plantillaCorreo({ nombre, codigo, estado, estadoLabel, nota, urlSeguimiento, esNuevo, factura, fotos, ctaTexto, ctaUrl, pedirResena, kicker: kickerPropio, pie, original = false }) {
   const btnUrl = ctaUrl || urlSeguimiento
   const btnTxt = ctaTexto || 'Ver mi pedido'
   const esEntregado = (ETAPA_BASE[estado] || estado) === 'entregado'
@@ -343,12 +351,12 @@ export function plantillaCorreo({ nombre, codigo, estado, estadoLabel, nota, url
     : `${codigo}: ${estadoLabel}. Revise el detalle del seguimiento.`
   const anio = new Date().getFullYear()
   // Sin etapa (recordatorios, cupones, carrito…): el titular es la etiqueta propia del correo.
-  const titulo = estado ? tituloEstado(estado) : (estadoLabel || tituloEstado(estado))
+  const titulo = estado ? tituloEstado(estado, original) : (estadoLabel || tituloEstado(estado))
   const kicker = kickerPropio || (esNuevo ? 'Confirmación de pedido' : 'Actualización de pedido')
   const correoContacto = process.env.CONTACT_EMAIL || 'alerta@hauslineshopni.es'
   const telContacto = process.env.CONTACT_PHONE || '+505 7899 5116'
 
-  const timeline = bloqueTimeline(estado)
+  const timeline = bloqueTimeline(estado, original)
   const datos = bloqueFactura(factura)          // datos del pedido: foto, talla, código, precio
   const fotosBloque = bloqueFotos(fotos, estado) // fotos de control de calidad o del paquete empacado (cuando aplica)
   const font = `-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif`
@@ -846,9 +854,17 @@ export async function enviarCorreoCancelacion({ correo, nombre, codigo, motivo, 
 // Envía el correo del pedido (creación o cambio de estado). Lanza si el SMTP falla.
 // `factura` es opcional: cuando llega, el correo incluye la tabla de la compra
 // (al crear el pedido) o del pago (al entregarlo).
-export async function enviarCorreoPedido({ correo, nombre, codigo, estado, esNuevo, factura, fotos, pedirResena, entrega }) {
-  const estadoLabel = ESTADO_LABEL[estado]
+// `original`: { tienda } si es un producto original comprado en una tienda en línea (sin control de
+// calidad), null si es un pedido normal.
+export async function enviarCorreoPedido({ correo, nombre, codigo, estado, esNuevo, factura, fotos, pedirResena, entrega, original = null }) {
+  const comprando = comprandoOriginal(estado, original)
+  const estadoLabel = comprando ? COMPRA_ORIGINAL : ESTADO_LABEL[estado]
   let nota = ESTADO_NOTA[estado] ?? 'Su pedido fue actualizado.'
+  if (original) {
+    const tienda = original.tienda ? esc(original.tienda) : 'la tienda oficial'
+    if (estado === 'pedido_confirmado') nota = `Gracias por su compra. Confirmamos su pedido de un producto <strong>original</strong>: lo compramos para usted en ${tienda} y le avisaremos en cada etapa. Las fechas son aproximadas, no exactas: muchas veces las paqueterías retrasan los envíos.`
+    else if (comprando) nota = `Estamos comprando su producto <strong>original</strong> en ${tienda}. Le avisaremos cuando vaya en camino.`
+  }
   // Disponible con saldo: se le dice cuánto falta y cómo pagarlo (la factura va abajo con el detalle).
   if (estado === 'disponible_entrega' && factura?.variante === 'saldo') nota = `Su pedido ya está disponible para entrega. Tiene un saldo pendiente de US${Number(factura.saldo).toFixed(2)}: puede pagarlo por transferencia y enviarnos el comprobante por WhatsApp, o al recibirlo. Escríbanos para coordinar el envío o retiro.`
   else if (estado === 'disponible_entrega' && factura?.variante === 'pago') nota = 'Su pedido ya está disponible para entrega y está completamente pagado. Escríbanos para coordinar el envío o retiro.'
@@ -892,7 +908,7 @@ export async function enviarCorreoPedido({ correo, nombre, codigo, estado, esNue
     to: correo,
     ...(bccArchivo ? { bcc: bccArchivo } : {}),
     subject: esNuevo ? `Pedido ${codigo}: Orden confirmada` : `Pedido ${codigo}: ${estadoLabel}`,
-    html: plantillaCorreo({ nombre, codigo, estado, estadoLabel, nota, urlSeguimiento, esNuevo, factura, fotos, pedirResena, ctaTexto: entrega?.ctaTexto, ctaUrl: entrega?.ctaUrl }),
+    html: plantillaCorreo({ nombre, codigo, estado, estadoLabel, nota, urlSeguimiento, esNuevo, factura, fotos, pedirResena, ctaTexto: entrega?.ctaTexto, ctaUrl: entrega?.ctaUrl, original: Boolean(original) }),
     attachments,
   })
 }
