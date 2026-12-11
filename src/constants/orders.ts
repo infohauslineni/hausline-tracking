@@ -18,6 +18,16 @@ export const ESTADOS_PEDIDO: { value: EstadoPedido; label: string }[] = [
   { value: 'entregado', label: 'Entregado' },
 ]
 
+// Pedido de producto ORIGINAL (comprado en una tienda en línea para el cliente): no pasa por
+// control de calidad (la prueba es la compra en la tienda) y "En preparación" es la compra en
+// la tienda. Mismo orden y mismos estados que un pedido normal, sin el paso de calidad.
+export const ETIQUETA_COMPRA_ORIGINAL = 'Compra en tienda oficial'
+export const estadosDelPedido = (original?: boolean | null) => original
+  ? ESTADOS_PEDIDO.filter((item) => item.value !== 'control_calidad').map((item) => item.value === 'en_preparacion' ? { ...item, label: ETIQUETA_COMPRA_ORIGINAL } : item)
+  : ESTADOS_PEDIDO
+// Etiqueta de la etapa según el tipo de pedido (en un original, "En preparación" es la compra).
+export const estadoLabelPedido = (estado: EstadoPedido, original?: boolean | null) => original && etapaBase(estado) === 'en_preparacion' ? ETIQUETA_COMPRA_ORIGINAL : estadoLabel(estado)
+
 // Etapas de UN producto dentro del pedido (seguimiento por producto). "recibido" = llegó a
 // HAUSLINE y pasó control de calidad; "enviado" = salió al cliente (puede ir en su propio paquete).
 export const ESTADOS_ITEM: { value: EstadoItem; label: string; tone: string }[] = [
@@ -79,7 +89,7 @@ export const notaPublicaEstado = (estado: EstadoPedido) => ({
   incidencia: 'Estamos gestionando una incidencia con su pedido.',
 }[estado])
 
-export function mensajeWhatsAppEstado(estado: EstadoPedido, data: { nombre?: string | null; codigo: string; url: string; saldo: number; fotosCalidad?: boolean; tipoCambio?: number; departamento?: string | null; ciudad?: string | null; envio?: { costo: number; incluido: boolean } | null; pagaAlRecibir?: boolean }) {
+export function mensajeWhatsAppEstado(estado: EstadoPedido, data: { nombre?: string | null; codigo: string; url: string; saldo: number; fotosCalidad?: boolean; tipoCambio?: number; departamento?: string | null; ciudad?: string | null; envio?: { costo: number; incluido: boolean } | null; pagaAlRecibir?: boolean; original?: { tienda?: string | null; pedidoTienda?: string | null; rastreo?: string | null; url?: string | null } | null }) {
   const saludo = `Hola${data.nombre ? `, ${data.nombre}` : ''}.`
   const seguimiento = `Puede consultar el seguimiento aquí: ${data.url}`
   const saldoUsd = Math.max(0, data.saldo)
@@ -140,6 +150,22 @@ export function mensajeWhatsAppEstado(estado: EstadoPedido, data: { nombre?: str
     entregado: `${saludo} Su pedido ${data.codigo} fue entregado. Gracias por comprar en Hausline.`,
     cancelado: `${saludo} El pedido ${data.codigo} fue cancelado. Escríbanos si necesita ayuda.`,
     incidencia: `${saludo} Estamos revisando una novedad con su pedido ${data.codigo}. Le avisaremos pronto. ${seguimiento}`,
+  }
+  // Pedido de producto ORIGINAL: no hay control de calidad; "En preparación" es la compra en la
+  // tienda (con su número de pedido) y en tránsito se suma el rastreo de la tienda.
+  const original = data.original
+  if (original) {
+    const tienda = original.tienda?.trim() || 'la tienda oficial'
+    const nro = original.pedidoTienda?.trim()
+    if (estado === 'en_preparacion' || estado === 'control_calidad') {
+      return nro
+        ? `${saludo} Ya compramos su producto *original* de su pedido ${data.codigo} en ${tienda}. Número de pedido de la tienda: *${nro}*. ${seguimiento}`
+        : `${saludo} Estamos comprando su producto *original* de su pedido ${data.codigo} en ${tienda}. ${seguimiento}`
+    }
+    const rastreo = [original.rastreo?.trim(), original.url?.trim()].filter(Boolean).join(' · ')
+    if (rastreo && ['etiqueta_creada', 'despachado', 'transito_internacional', 'recibido_estados_unidos', 'transito_nicaragua'].includes(estado)) {
+      return mensajes[estado].replace(` ${seguimiento}`, ` Rastreo de la tienda: ${rastreo}. ${seguimiento}`)
+    }
   }
   return mensajes[estado]
 }

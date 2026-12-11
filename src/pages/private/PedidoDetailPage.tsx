@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Banknote, Boxes, CalendarDays, Check, CheckCircle2, Clipboard, FileText, FolderUp, ImageUp, MessageCircle, Package, PackageCheck, Pencil, PiggyBank, Share2, Ticket, Truck, UserRound, Wallet, MapPin, X, Zap } from 'lucide-react'
+import { AlertTriangle, BadgeCheck, Ban, Banknote, Boxes, CalendarDays, Check, CheckCircle2, Clipboard, FileText, FolderUp, ImageUp, MessageCircle, Package, PackageCheck, Pencil, PiggyBank, Share2, Ticket, Truck, UserRound, Wallet, MapPin, X, Zap } from 'lucide-react'
 import { esManagua } from '../../constants/nicaragua'
 import { costoEleccion, envioSugerido, type EleccionEnvio } from '../../constants/cargotrans'
 import { SelectorEnvioDepartamento } from '../../components/pedidos/SelectorEnvioDepartamento'
@@ -19,11 +19,11 @@ import { Volver } from '../../components/layout/Navegacion'
 import { DireccionFichaCard } from '../../components/clientes/DireccionFichaCard'
 import { IngresoEnCuenta, INGRESO_VACIO, type Ingreso } from '../../components/finanzas/IngresoEnCuenta'
 import { Modal } from '../../components/ui/Modal'
-import { ESTADOS_ITEM, ESTADOS_PEDIDO, estadoLabel, etapaBase, mensajeWhatsAppEstado, mensajeWhatsAppReaparicion, motivoCancelacionLabel } from '../../constants/orders'
+import { ESTADOS_ITEM, estadoLabelPedido, estadosDelPedido, etapaBase, mensajeWhatsAppEstado, mensajeWhatsAppReaparicion, motivoCancelacionLabel } from '../../constants/orders'
 import { CancelarPedidoModal } from '../../components/pedidos/CancelarPedidoModal'
 import { DEMO_PEDIDOS } from '../../data/demo'
 import { isSupabaseConfigured } from '../../lib/supabase'
-import { actualizarEstadoItem, actualizarEstadoPedido, anotarUltimoHistorial, actualizarPedidoCompleto, agregarEnvioPedido, cobrarPedido, esLineaEnvio, esLineaEnvioRapido, esPagaAlRecibir, marcarPagaAlRecibir, obtenerDisponibleDesde, obtenerPedido, pagarProveedorPedido, pasarPedidoAStock, sugerirCostoPedido, type CostoSugerido, type PagoProveedorInput } from '../../services/pedidos.service'
+import { actualizarEstadoItem, actualizarEstadoPedido, anotarUltimoHistorial, guardarOriginalPedido, limpiarDatosOriginal, type DatosOriginal, actualizarPedidoCompleto, agregarEnvioPedido, cobrarPedido, esLineaEnvio, esLineaEnvioRapido, esPagaAlRecibir, marcarPagaAlRecibir, obtenerDisponibleDesde, obtenerPedido, pagarProveedorPedido, pasarPedidoAStock, sugerirCostoPedido, type CostoSugerido, type PagoProveedorInput } from '../../services/pedidos.service'
 import { useAuth } from '../../contexts/AuthContext'
 import type { FacturaData } from '../../services/factura.service'
 import { obtenerTipoCambio, registrarGasto } from '../../services/comercial.service'
@@ -341,7 +341,7 @@ export function PedidoDetailPage() {
   const qualityMessageReady = pedido.estado === 'control_calidad' && qualityPhotosReady
   // Costo del envío para el aviso de disponible (línea del pedido > tienda > dirección > ficha > zona).
   const envioAviso = costoEnvioPedido(pedido, envioDatos.direcciones, envioDatos.tarifas, tipoCambio)
-  const whatsappMessage = mensajeWhatsAppEstado(pedido.estado, { nombre: pedido.clientes?.nombre, codigo: pedido.codigo, url: publicUrl, saldo: Number(pedido.saldo), fotosCalidad: qualityMessageReady, tipoCambio, departamento: pedido.entrega_direccion?.departamento || pedido.clientes?.departamento, ciudad: pedido.entrega_direccion?.ciudad || pedido.clientes?.ciudad, envio: envioAviso, pagaAlRecibir: alRecibir })
+  const whatsappMessage = mensajeWhatsAppEstado(pedido.estado, { nombre: pedido.clientes?.nombre, codigo: pedido.codigo, url: publicUrl, saldo: Number(pedido.saldo), fotosCalidad: qualityMessageReady, tipoCambio, departamento: pedido.entrega_direccion?.departamento || pedido.clientes?.departamento, ciudad: pedido.entrega_direccion?.ciudad || pedido.clientes?.ciudad, envio: envioAviso, pagaAlRecibir: alRecibir, original: pedido.es_original ? { tienda: pedido.tienda_original, pedidoTienda: pedido.pedido_tienda, rastreo: pedido.rastreo_tienda, url: pedido.url_rastreo_tienda } : null })
   const costoReal = costoRealPedido(pedido)
   // El envío que paga el cliente no es ganancia (se le entrega al mensajero): se descuenta.
   const envioCliente = envioClientePasaLargo(pedido)
@@ -359,7 +359,7 @@ export function PedidoDetailPage() {
   return <div>
     <Volver destino="/pedidos" />
     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-      <div><div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">{pedido.codigo}</h1><Status estado={pedido.estado} />{pedido.envio_rapido && <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-semibold text-accent"><Zap size={12} /> Envío rápido</span>}</div><p className="mt-2 text-sm text-muted">Creado el {new Intl.DateTimeFormat('es-NI', { dateStyle: 'long' }).format(new Date(pedido.fecha_pedido + 'T12:00:00'))}</p></div>
+      <div><div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">{pedido.codigo}</h1><Status estado={pedido.estado} />{pedido.envio_rapido && <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-semibold text-accent"><Zap size={12} /> Envío rápido</span>}{pedido.es_original && <span className="inline-flex items-center gap-1 rounded-full border border-accent/40 px-2.5 py-1 text-[11px] font-semibold text-accent"><BadgeCheck size={12} /> Original</span>}</div><p className="mt-2 text-sm text-muted">Creado el {new Intl.DateTimeFormat('es-NI', { dateStyle: 'long' }).format(new Date(pedido.fecha_pedido + 'T12:00:00'))}</p></div>
       <div className="flex flex-wrap gap-2"><button className="subtle-button" onClick={() => void copy(pedido.codigo, 'Código copiado.')}><Clipboard size={16} /> Copiar código</button><button className="subtle-button" onClick={() => void copy(publicUrl, 'Enlace público copiado.')}><Check size={16} /> Copiar enlace</button><button className={['disponible_entrega', 'pagado', 'empaquetado'].includes(pedido.estado) ? 'primary-button px-4' : 'subtle-button px-4'} onClick={() => setDatosEntregaOpen(true)}><MapPin size={16} /> Datos de entrega</button>{pedido.clientes?.whatsapp && <a className="primary-button px-4" href={whatsappUrl(pedido.clientes.whatsapp, whatsappMessage)} target="_blank" rel="noreferrer" onClick={anotarAviso} title={pedido.aviso_disponible_at ? `Ya le avisaste ${haceCuanto(pedido.aviso_disponible_at)}` : undefined}><MessageCircle size={17} /> {pedido.estado === 'disponible_entrega' ? (pedido.aviso_disponible_at ? `Volver a avisar · avisado ${haceCuanto(pedido.aviso_disponible_at)}` : 'Avisar disponibilidad') : qualityMessageReady ? 'Avisar control de calidad' : 'WhatsApp'}</a>}{pedido.estado === 'entregado' && <button className="subtle-button px-4" onClick={() => setHistoriaOpen(true)}><Share2 size={16} /> Compartir en historia</button>}{pedido.estado !== 'cancelado' && <button className="subtle-button px-4" onClick={() => setHistoriaOrdenOpen(true)}><Share2 size={16} /> Historia de la orden</button>}{esAdmin && pedido.estado !== 'cancelado' && pedido.estado !== 'entregado' && <button className="subtle-button px-4 text-red-300 hover:text-red-200" onClick={() => setCancelOpen(true)}><Ban size={16} /> Cancelar</button>}</div>
     </div>
     {pedido.estado === 'cancelado' && <ReaparicionPanel pedido={pedido} whatsapp={pedido.clientes?.whatsapp} stockSaving={stockSaving} onStock={() => void pasarAStock()} />}
@@ -367,16 +367,17 @@ export function PedidoDetailPage() {
     <div className="mt-7 grid gap-5 xl:grid-cols-[1.5fr_.75fr]">
       <div className="min-w-0 space-y-5">
         <section className="form-section"><div><h2 className="flex items-center gap-2 font-semibold"><CheckCircle2 size={18} className="text-accent" /> Actualizar etapa</h2><p className="mt-2 text-xs leading-5 text-muted">Toca una etapa para seleccionarla y confirma el cambio. Las etapas de transporte también pueden avanzar desde Logística.</p></div>
-          <EtapaTracker actual={pedido.estado} seleccionado={estadoSeleccionado} onSelect={setEstadoSeleccionado} />
+          <EtapaTracker actual={pedido.estado} seleccionado={estadoSeleccionado} onSelect={setEstadoSeleccionado} original={pedido.es_original} />
           {estadoSeleccionado !== pedido.estado && estadoSeleccionado !== 'pagado' && estadoSeleccionado !== 'entregado' && estadoSeleccionado !== 'en_preparacion' && <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="form-field"><span>Nota para el cliente (opcional)</span><input value={notaEtapa} maxLength={300} onChange={(e) => setNotaEtapa(e.target.value)} placeholder="La ve en Mi cuenta" /></label>
             <label className="form-field"><span>Nota interna (opcional)</span><input value={notaInternaEtapa} maxLength={500} onChange={(e) => setNotaInternaEtapa(e.target.value)} placeholder="Solo la ve el equipo" /></label>
           </div>}
           <div className="mt-5 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-muted">{estadoSeleccionado === pedido.estado ? 'Selecciona una etapa diferente para actualizar.' : <>Cambiarás de <strong className="text-white">{estadoLabel(pedido.estado)}</strong> a <strong className="text-accent">{estadoLabel(estadoSeleccionado)}</strong>.</>}</p>
+            <p className="text-xs text-muted">{estadoSeleccionado === pedido.estado ? 'Selecciona una etapa diferente para actualizar.' : <>Cambiarás de <strong className="text-white">{estadoLabelPedido(pedido.estado, pedido.es_original)}</strong> a <strong className="text-accent">{estadoLabelPedido(estadoSeleccionado, pedido.es_original)}</strong>.</>}</p>
             <button className="primary-button px-5" onClick={() => void updateStatus()} disabled={savingStatus || estadoSeleccionado === pedido.estado}>{savingStatus ? 'Guardando…' : estadoSeleccionado === 'pagado' ? 'Registrar pago' : estadoSeleccionado === 'entregado' ? 'Confirmar entrega' : 'Confirmar etapa'}</button>
           </div>
         </section>
+        <CompraOriginalCard key={`${pedido.id}-${pedido.updated_at}`} pedido={pedido} onSaved={(updated) => { setPedido((current) => current ? { ...current, ...updated } : updated); if (updated.es_original && estadoSeleccionado === 'control_calidad') setEstadoSeleccionado(updated.estado) }} />
         <section className="form-section"><div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Package size={18} className="text-accent" /> Productos{seguimientoPorProducto && <span className="text-xs font-normal text-muted">({productosSeguibles.length})</span>}</h2>{esAdmin && <button className="table-action" aria-label="Editar pedido" onClick={() => setEditOpen(true)}><Pencil size={16} /></button>}</div>
           {seguimientoPorProducto && <ItemsProgreso items={productosSeguibles} />}
           <div className="mt-4 divide-y divide-line">{pedido.pedido_items?.filter((item) => !esLineaEnvio(item)).map((item, index) => <div className="flex flex-wrap items-start gap-3 py-4" key={`${item.producto}-${index}`}><ProductoThumb imagen={item.imagen} cantidad={item.cantidad} alt={item.producto} /><div className="min-w-0 flex-1"><strong className="block text-sm">{item.producto}</strong>{item.marca && <span className="mt-0.5 block text-xs text-muted">{item.marca}</span>}<DetalleProducto talla={item.talla} color={item.color} esLinea={esLineaEnvio(item)} />{item.codigo_producto && <span className="mt-1.5 block font-mono text-[11px] text-accent">Cód. {item.codigo_producto}</span>}</div><strong className="text-sm">${(item.cantidad * item.precio_unitario).toFixed(2)}</strong>{esAdmin && item.id && seguimientoPorProducto && !esLineaEnvio(item) && <select value={item.estado_item ?? 'pendiente'} onChange={(e) => void cambiarEstadoItem(item.id!, e.target.value as EstadoItem)} className="w-full shrink-0 rounded-lg border border-line bg-white/[0.02] px-2 py-1.5 text-xs sm:w-auto">{ESTADOS_ITEM.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}</div>)}</div>
@@ -592,11 +593,12 @@ function ReaparicionPanel({ pedido, whatsapp, stockSaving, onStock }: { pedido: 
     </div>
   </div>
 }
-function EtapaTracker({ actual, seleccionado, onSelect }: { actual: EstadoPedido; seleccionado: EstadoPedido; onSelect: (estado: EstadoPedido) => void }) {
+function EtapaTracker({ actual, seleccionado, onSelect, original }: { actual: EstadoPedido; seleccionado: EstadoPedido; onSelect: (estado: EstadoPedido) => void; original?: boolean | null }) {
   // "Pagado" ya NO es un paso de la barra: el pago se registra al ENTREGAR. Un pedido que
-  // esté en 'pagado' (de antes) se ubica en "Disponible para entrega".
-  const pasos = ESTADOS_PEDIDO.filter((step) => step.value !== 'pagado')
-  const baseVisible = (estado: EstadoPedido) => { const base = etapaBase(estado); return base === 'pagado' ? 'disponible_entrega' : base }
+  // esté en 'pagado' (de antes) se ubica en "Disponible para entrega". Un pedido ORIGINAL no
+  // tiene "Control de calidad" (si quedó ahí, se ubica en la compra en tienda).
+  const pasos = estadosDelPedido(original).filter((step) => step.value !== 'pagado')
+  const baseVisible = (estado: EstadoPedido) => { const base = etapaBase(estado); return base === 'pagado' ? 'disponible_entrega' : original && base === 'control_calidad' ? 'en_preparacion' : base }
   const actualIndex = Math.max(0, pasos.findIndex((step) => step.value === baseVisible(actual)))
   return <div className="mt-5 flex gap-1 overflow-x-auto pb-2">
     {pasos.map((step, index) => {
@@ -609,6 +611,50 @@ function EtapaTracker({ actual, seleccionado, onSelect }: { actual: EstadoPedido
       </button>
     })}
   </div>
+}
+// Producto ORIGINAL comprado en una tienda en línea: sin control de calidad. Aquí se marca el
+// pedido como original y se guardan la tienda, el nº de pedido que dio la tienda y su rastreo;
+// el cliente los ve en su seguimiento (tienda y Mi cuenta). Se monta con `key` del pedido, así
+// el formulario arranca con los datos guardados cada vez que el pedido cambia.
+function CompraOriginalCard({ pedido, onSaved }: { pedido: Pedido; onSaved: (pedido: Pedido) => void }) {
+  const [form, setForm] = useState({ tienda: pedido.tienda_original ?? '', pedido: pedido.pedido_tienda ?? '', rastreo: pedido.rastreo_tienda ?? '', url: pedido.url_rastreo_tienda ?? '' })
+  const [saving, setSaving] = useState(false)
+  const guardar = async (esOriginal: boolean) => {
+    const url = form.url.trim()
+    if (esOriginal && url && !/^https:\/\//i.test(url)) { toast.error('El link de rastreo tiene que empezar con https://'); return }
+    const datos: DatosOriginal = { es_original: esOriginal, tienda_original: form.tienda, pedido_tienda: form.pedido, rastreo_tienda: form.rastreo, url_rastreo_tienda: form.url }
+    setSaving(true)
+    try {
+      const updated = isSupabaseConfigured ? await guardarOriginalPedido(pedido, datos) : { ...pedido, ...limpiarDatosOriginal(datos), estado: esOriginal && pedido.estado === 'control_calidad' ? 'en_preparacion' as EstadoPedido : pedido.estado }
+      onSaved(updated)
+      toast.success(!esOriginal ? 'El pedido ya no está marcado como original.' : pedido.es_original ? 'Datos de la compra guardados. El cliente ya los ve en su seguimiento.' : 'Pedido marcado como original: no pasa por control de calidad.')
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : ''
+      toast.error(/es_original|tienda_original|column/i.test(msg) ? 'Falta aplicar en Supabase la actualización de pedidos originales (202612110001_pedido_original.sql).' : 'No se pudo guardar.')
+    } finally { setSaving(false) }
+  }
+  if (!pedido.es_original) {
+    if (pedido.estado === 'cancelado' || pedido.estado === 'entregado') return null
+    return <section className="form-section flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div><h2 className="flex items-center gap-2 text-sm font-semibold"><BadgeCheck size={17} className="text-accent" /> ¿Es un producto original?</h2><p className="mt-1 text-xs leading-5 text-muted">Si lo compras en una tienda en línea (la tienda oficial, Amazon…), márcalo: no pasa por control de calidad y el cliente sigue la compra y el rastreo de la tienda.</p></div>
+      <button type="button" className="subtle-button shrink-0 px-4" disabled={saving} onClick={() => void guardar(true)}>{saving ? 'Guardando…' : 'Marcar como original'}</button>
+    </section>
+  }
+  const cambio = form.tienda !== (pedido.tienda_original ?? '') || form.pedido !== (pedido.pedido_tienda ?? '') || form.rastreo !== (pedido.rastreo_tienda ?? '') || form.url !== (pedido.url_rastreo_tienda ?? '')
+  const url = (pedido.url_rastreo_tienda ?? '').trim()
+  return <section className="form-section">
+    <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="flex items-center gap-2 font-semibold"><BadgeCheck size={18} className="text-accent" /> Compra en tienda oficial</h2><p className="mt-1 text-xs leading-5 text-muted">Producto original: sin control de calidad. La tienda, el número de pedido y el rastreo los ve el cliente en su seguimiento.</p></div>{/^https:\/\//i.test(url) && <a className="subtle-button px-3" href={url} target="_blank" rel="noopener noreferrer"><Truck size={15} /> Rastrear</a>}</div>
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="form-field"><span>Tienda</span><input value={form.tienda} maxLength={80} onChange={(e) => setForm({ ...form, tienda: e.target.value })} placeholder="Ej. Nike, Amazon" /></label>
+      <label className="form-field"><span>Nº de pedido de la tienda</span><input value={form.pedido} maxLength={80} onChange={(e) => setForm({ ...form, pedido: e.target.value })} placeholder="El que te dio la tienda al comprar" /></label>
+      <label className="form-field"><span>Nº de rastreo de la tienda</span><input value={form.rastreo} maxLength={80} onChange={(e) => setForm({ ...form, rastreo: e.target.value })} placeholder="Guía con la que la tienda lo envía" /></label>
+      <label className="form-field"><span>Link de rastreo (opcional)</span><input type="url" inputMode="url" value={form.url} maxLength={500} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://…" /></label>
+    </div>
+    <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+      <button type="button" className="text-left text-xs text-muted underline-offset-2 hover:text-white hover:underline" disabled={saving} onClick={() => void guardar(false)}>No es original (quitar la marca)</button>
+      <button type="button" className="primary-button px-5" disabled={saving || !cambio} onClick={() => void guardar(true)}>{saving ? 'Guardando…' : 'Guardar datos de la compra'}</button>
+    </div>
+  </section>
 }
 // Barra de progreso del seguimiento por producto: cuántos productos del pedido ya llegaron
 // (recibidos), se enviaron y se entregaron. Solo aparece en pedidos de varios productos.

@@ -19,7 +19,29 @@ export type NuevoPedidoInput = {
   descuento?: number
   cupon_id?: string | null
   cupon_codigo?: string | null
+  // Producto ORIGINAL comprado en una tienda en línea (sin control de calidad). Solo se manda
+  // cuando el pedido es original, así un pedido normal no depende de estas columnas.
+  es_original?: boolean
+  tienda_original?: string | null
+  pedido_tienda?: string | null
+  rastreo_tienda?: string | null
+  url_rastreo_tienda?: string | null
   items: PedidoItem[]
+}
+
+export type DatosOriginal = Pick<Pedido, 'es_original' | 'tienda_original' | 'pedido_tienda' | 'rastreo_tienda' | 'url_rastreo_tienda'>
+// Limpia los datos del original antes de guardarlos: textos vacíos → null y el link de rastreo
+// solo si es https (el cliente lo abre desde su seguimiento).
+export function limpiarDatosOriginal(datos: DatosOriginal): DatosOriginal {
+  const texto = (v?: string | null) => (v ?? '').trim() || null
+  const url = texto(datos.url_rastreo_tienda)
+  return {
+    es_original: Boolean(datos.es_original),
+    tienda_original: texto(datos.tienda_original),
+    pedido_tienda: texto(datos.pedido_tienda),
+    rastreo_tienda: texto(datos.rastreo_tienda),
+    url_rastreo_tienda: url && /^https:\/\//i.test(url) ? url : null,
+  }
 }
 
 export type EditarPedidoInput = Pick<NuevoPedidoInput, 'fecha_estimada' | 'abono' | 'notas_internas' | 'notas_publicas' | 'envio_rapido' | 'items'> & {
@@ -248,6 +270,18 @@ export async function obtenerPedido(id: string) {
   aplanarCostos(pedido.pedido_items)
   await adjuntarFotosCatalogo(pedido.pedido_items ?? [])
   return pedido
+}
+
+// Marca o desmarca un pedido como ORIGINAL y guarda la tienda, su nº de pedido y el rastreo.
+// Si estaba en "Control de calidad" y pasa a original, vuelve a "En preparación" (la compra
+// en la tienda): un original no tiene ese paso.
+export async function guardarOriginalPedido(pedido: Pick<Pedido, 'id' | 'estado'>, datos: DatosOriginal) {
+  const limpio = limpiarDatosOriginal(datos)
+  const { data, error } = await requireSupabase().from('pedidos').update(limpio).eq('id', pedido.id).select('*').single()
+  if (error) throw error
+  invalidateCache('pedidos')
+  if (limpio.es_original && pedido.estado === 'control_calidad') return actualizarEstadoPedido(pedido.id, 'en_preparacion')
+  return data as Pedido
 }
 
 // Cambia la etapa de UN producto del pedido (seguimiento por producto). No toca el estado

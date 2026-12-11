@@ -75,6 +75,13 @@ export type Pedido = {
   entrega_solicitada_at?: string | null
   entrega_direccion?: { nombre: string; direccion: string; referencia?: string | null; ciudad: string; departamento?: string | null; pais: string; codigo_postal?: string | null; lat?: number | null; lng?: number | null } | null
   entrega_costo?: number | null
+  // Producto ORIGINAL comprado en una tienda en línea para el cliente: sin control de calidad.
+  // Se guarda la tienda, el nº de pedido que dio la tienda y su rastreo (los ve el cliente).
+  es_original?: boolean
+  tienda_original?: string | null
+  pedido_tienda?: string | null
+  rastreo_tienda?: string | null
+  url_rastreo_tienda?: string | null
   activo: boolean
   created_at: string
   updated_at: string
