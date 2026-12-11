@@ -1,4 +1,4 @@
-import { ArrowUpRight, BarChart3, Bell, Bike, Boxes, CircleGauge, CreditCard, HandCoins, Inbox, LogOut, Megaphone, Menu, MessageSquareText, Moon, MoreHorizontal, PackagePlus, Plus, ReceiptText, RotateCcw, Settings, ShoppingBag, ShoppingCart, Store, Sun, Truck, UserPlus, Users, Volume2, VolumeX, Wallet, X } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BarChart3, Bell, Bike, Boxes, CircleGauge, CreditCard, HandCoins, Inbox, LogOut, Megaphone, Menu, MessageSquareText, Moon, MoreHorizontal, PackagePlus, Plus, ReceiptText, RotateCcw, Settings, ShoppingBag, ShoppingCart, Store, Sun, Truck, UserPlus, Users, Volume2, VolumeX, Wallet, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { RestaurarScroll } from './Navegacion'
@@ -114,6 +114,7 @@ type AccionRapida = { label: string; detalle: string; icon: typeof CircleGauge; 
 const quickActions: AccionRapida[] = [
   { to: '/pedidos/nuevo?cliente=nuevo', label: 'Orden cliente nuevo', detalle: 'Crea el cliente y la orden', icon: UserPlus },
   { to: '/pedidos/nuevo', label: 'Nueva orden', detalle: 'Cliente que ya existe', icon: PackagePlus },
+  { to: '/pedidos/nuevo?original=1', label: 'Orden producto original', detalle: 'Lo compras en una tienda en línea', icon: BadgeCheck },
   { accion: 'carrito', label: 'Carrito privado', detalle: 'Precios especiales + link', icon: ShoppingCart },
   { accion: 'datos', label: 'Pedir datos', detalle: 'Mensaje para confirmar', icon: MessageSquareText },
   { to: '/pagos', label: 'Registrar pago', detalle: 'Abono o saldo', icon: CreditCard },
@@ -309,7 +310,7 @@ export function PrivateLayout() {
         <div className="reveal-up fixed inset-x-3 bottom-24 z-50 rounded-2xl border border-line bg-panel p-3 shadow-2xl lg:inset-x-auto lg:bottom-auto lg:right-6 lg:top-16 lg:w-[440px]" role="dialog" aria-label="Crear rápido">
           <p className="px-1 pb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Crear rápido</p>
           <div className="grid grid-cols-2 gap-2">
-            {quickActions.map((a) => <button key={a.label} type="button" onClick={() => accionRapida(a)} className="flex min-h-16 items-center gap-2.5 rounded-xl border border-line bg-white/[0.02] px-3 py-3 text-left transition hover:border-accent/50 hover:bg-accent/[0.04] active:scale-[.98]">
+            {quickActions.map((a) => <button key={a.label} type="button" onClick={() => accionRapida(a)} className="flex min-h-16 items-center gap-2.5 rounded-xl last:odd:col-span-2 border border-line bg-white/[0.02] px-3 py-3 text-left transition hover:border-accent/50 hover:bg-accent/[0.04] active:scale-[.98]">
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent"><a.icon size={18} /></span>
               <span className="min-w-0"><b className="block text-[13.5px] leading-tight">{a.label}</b><span className="mt-0.5 block text-[11px] leading-tight text-muted">{a.detalle}</span></span>
             </button>)}
