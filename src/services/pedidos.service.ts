@@ -286,6 +286,14 @@ export async function guardarOriginalPedido(pedido: Pick<Pedido, 'id' | 'estado'
 
 // Cambia la etapa de UN producto del pedido (seguimiento por producto). No toca el estado
 // general del pedido.
+// Foto de un producto del pedido (p. ej. la que se sube para un producto original).
+export async function actualizarImagenItem(itemId: string, imagen: string | null) {
+  const { error } = await requireSupabase().from('pedido_items').update({ imagen }).eq('id', itemId)
+  if (error) throw error
+  invalidateCache('pedidos')
+  invalidateComercial()
+}
+
 export async function actualizarEstadoItem(itemId: string, estado: EstadoItem) {
   const { error } = await requireSupabase().from('pedido_items').update({ estado_item: estado }).eq('id', itemId)
   if (error) throw error

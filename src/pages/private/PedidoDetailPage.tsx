@@ -23,11 +23,12 @@ import { ESTADOS_ITEM, estadoLabelPedido, estadosDelPedido, etapaBase, mensajeWh
 import { CancelarPedidoModal } from '../../components/pedidos/CancelarPedidoModal'
 import { DEMO_PEDIDOS } from '../../data/demo'
 import { isSupabaseConfigured } from '../../lib/supabase'
-import { actualizarEstadoItem, actualizarEstadoPedido, anotarUltimoHistorial, guardarOriginalPedido, limpiarDatosOriginal, type DatosOriginal, actualizarPedidoCompleto, agregarEnvioPedido, cobrarPedido, esLineaEnvio, esLineaEnvioRapido, esPagaAlRecibir, marcarPagaAlRecibir, obtenerDisponibleDesde, obtenerPedido, pagarProveedorPedido, pasarPedidoAStock, sugerirCostoPedido, type CostoSugerido, type PagoProveedorInput } from '../../services/pedidos.service'
+import { actualizarEstadoItem, actualizarImagenItem, actualizarEstadoPedido, anotarUltimoHistorial, guardarOriginalPedido, limpiarDatosOriginal, type DatosOriginal, actualizarPedidoCompleto, agregarEnvioPedido, cobrarPedido, esLineaEnvio, esLineaEnvioRapido, esPagaAlRecibir, marcarPagaAlRecibir, obtenerDisponibleDesde, obtenerPedido, pagarProveedorPedido, pasarPedidoAStock, sugerirCostoPedido, type CostoSugerido, type PagoProveedorInput } from '../../services/pedidos.service'
 import { useAuth } from '../../contexts/AuthContext'
 import type { FacturaData } from '../../services/factura.service'
 import { obtenerTipoCambio, registrarGasto } from '../../services/comercial.service'
 import { archivarComprobanteDrive, archivarPedidoDrive } from '../../services/archivos.service'
+import { subirImagenCatalogo } from '../../services/catalogoImagenes.service'
 import { MoneyField } from '../../components/ui/MoneyField'
 import { aUsd } from '../../utils/money'
 import type { EstadoItem, EstadoPedido, Moneda, Pedido, PedidoItem } from '../../types/domain'
@@ -380,7 +381,7 @@ export function PedidoDetailPage() {
         <CompraOriginalCard key={`${pedido.id}-${pedido.updated_at}`} pedido={pedido} onSaved={(updated) => { setPedido((current) => current ? { ...current, ...updated } : updated); if (updated.es_original && estadoSeleccionado === 'control_calidad') setEstadoSeleccionado(updated.estado) }} />
         <section className="form-section"><div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Package size={18} className="text-accent" /> Productos{seguimientoPorProducto && <span className="text-xs font-normal text-muted">({productosSeguibles.length})</span>}</h2>{esAdmin && <button className="table-action" aria-label="Editar pedido" onClick={() => setEditOpen(true)}><Pencil size={16} /></button>}</div>
           {seguimientoPorProducto && <ItemsProgreso items={productosSeguibles} />}
-          <div className="mt-4 divide-y divide-line">{pedido.pedido_items?.filter((item) => !esLineaEnvio(item)).map((item, index) => <div className="flex flex-wrap items-start gap-3 py-4" key={`${item.producto}-${index}`}><ProductoThumb imagen={item.imagen} cantidad={item.cantidad} alt={item.producto} /><div className="min-w-0 flex-1"><strong className="block text-sm">{item.producto}</strong>{item.marca && <span className="mt-0.5 block text-xs text-muted">{item.marca}</span>}<DetalleProducto talla={item.talla} color={item.color} esLinea={esLineaEnvio(item)} />{item.codigo_producto && <span className="mt-1.5 block font-mono text-[11px] text-accent">Cód. {item.codigo_producto}</span>}</div><strong className="text-sm">${(item.cantidad * item.precio_unitario).toFixed(2)}</strong>{esAdmin && item.id && seguimientoPorProducto && !esLineaEnvio(item) && <select value={item.estado_item ?? 'pendiente'} onChange={(e) => void cambiarEstadoItem(item.id!, e.target.value as EstadoItem)} className="w-full shrink-0 rounded-lg border border-line bg-white/[0.02] px-2 py-1.5 text-xs sm:w-auto">{ESTADOS_ITEM.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}</div>)}</div>
+          <div className="mt-4 divide-y divide-line">{pedido.pedido_items?.filter((item) => !esLineaEnvio(item)).map((item, index) => <div className="flex flex-wrap items-start gap-3 py-4" key={`${item.producto}-${index}`}><ProductoThumb key={item.imagen ?? ''} imagen={item.imagen} cantidad={item.cantidad} alt={item.producto} /><div className="min-w-0 flex-1"><strong className="block text-sm">{item.producto}</strong>{item.marca && <span className="mt-0.5 block text-xs text-muted">{item.marca}</span>}<DetalleProducto talla={item.talla} color={item.color} esLinea={esLineaEnvio(item)} />{item.codigo_producto && <span className="mt-1.5 block font-mono text-[11px] text-accent">Cód. {item.codigo_producto}</span>}{esAdmin && pedido.es_original && item.id && <div className="mt-2"><FotoProductoOriginal itemId={item.id} tieneFoto={Boolean(item.imagen)} onSubida={(url) => setPedido((current) => current ? { ...current, pedido_items: (current.pedido_items ?? []).map((i) => i.id === item.id ? { ...i, imagen: url } : i) } : current)} /></div>}</div><strong className="text-sm">${(item.cantidad * item.precio_unitario).toFixed(2)}</strong>{esAdmin && item.id && seguimientoPorProducto && !esLineaEnvio(item) && <select value={item.estado_item ?? 'pendiente'} onChange={(e) => void cambiarEstadoItem(item.id!, e.target.value as EstadoItem)} className="w-full shrink-0 rounded-lg border border-line bg-white/[0.02] px-2 py-1.5 text-xs sm:w-auto">{ESTADOS_ITEM.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}</div>)}</div>
           {(pedido.pedido_items ?? []).some((item) => esLineaEnvio(item)) && <div className="mt-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2"><span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Cargos del pedido</span>{(pedido.pedido_items ?? []).filter((item) => esLineaEnvio(item)).map((item, index) => <div key={`cargo-${index}`} className="flex items-center justify-between gap-3 py-1.5 text-sm"><span className="flex min-w-0 items-center gap-2 text-white/85"><Truck size={15} className="shrink-0 text-accent" /><span className="truncate">{item.producto}{item.talla && !esLineaEnvioRapido(item) ? ` · ${item.talla}` : ''}</span></span><strong>${(item.cantidad * item.precio_unitario).toFixed(2)}</strong></div>)}</div>}</section>
         <PedidoArchivos pedidoId={pedido.id} codigo={pedido.codigo} estadoPedido={pedido.estado} items={pedido.pedido_items ?? []} qcGeneralEnviadoAt={pedido.qc_general_enviado_at} onQualityReady={setQualityPhotosReady} onEstadoAvanzado={(updated) => setPedido((current) => current ? { ...current, ...updated } : updated)} />
         <PedidoLogistica pedidoId={pedido.id} />
@@ -700,6 +701,25 @@ function DetalleProducto({ talla, color, esLinea }: { talla?: string | null; col
     {talla && <span className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-2.5 py-1"><span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Talla</span><span className="text-sm font-bold text-white">{talla}</span></span>}
     {color && <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent/45 bg-accent/[0.08] px-2.5 py-1"><span className="text-[10px] font-semibold uppercase tracking-wide text-accent">Color</span>{hex && <span className="size-3.5 shrink-0 rounded-full border border-white/40" style={{ backgroundColor: hex }} />}<span className="text-sm font-bold text-white">{color}</span></span>}
   </div>
+}
+// Foto del producto de un pedido ORIGINAL: no está en el catálogo, así que se sube aquí (bucket
+// público "catalogo", que la tienda deja mostrar) y es la que ve el cliente en su seguimiento.
+function FotoProductoOriginal({ itemId, tieneFoto, onSubida }: { itemId: string; tieneFoto: boolean; onSubida: (url: string) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [subiendo, setSubiendo] = useState(false)
+  const subir = async (file: File) => {
+    setSubiendo(true)
+    try {
+      const url = await subirImagenCatalogo('originales', itemId, file)
+      await actualizarImagenItem(itemId, url)
+      onSubida(url)
+      toast.success('Foto guardada. El cliente ya la ve en su seguimiento.')
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'No se pudo subir la foto.') } finally { setSubiendo(false) }
+  }
+  return <>
+    <button type="button" className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium transition hover:border-accent/50 disabled:opacity-60" disabled={subiendo} onClick={() => input.current?.click()}><ImageUp size={14} className="text-accent" /> {subiendo ? 'Subiendo…' : tieneFoto ? 'Cambiar foto' : 'Subir foto del producto'}</button>
+    <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void subir(file) }} />
+  </>
 }
 // Miniatura del producto. Si no hay imagen —o si la URL está rota/no carga (p. ej.
 // el producto aún no existe en el catálogo)— cae al cuadrito limpio "N×" en vez de
