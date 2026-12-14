@@ -121,7 +121,7 @@ export function mensajeWhatsAppEstado(estado: EstadoPedido, data: { nombre?: str
   const envioEnPrecio = Boolean(data.envio && data.envio.incluido && data.envio.costo === 0)
   const disponibleConEnvio = (() => {
     if (envioEnPrecio) {
-      const comoEnvio = 'El *envío ya está incluido en el precio*: se lo mandamos por *Cargotrans* hasta su casa.'
+      const comoEnvio = 'El *envío ya está incluido en el precio*: se lo mandamos hasta su casa.'
       const direccion = '¿Nos confirma su dirección exacta y un número de teléfono para el envío?'
       if (pagado) return `${encabezado}\n\nSu pedido *ya está pagado por completo*. ${comoEnvio}\n\n${direccion}`
       if (alRecibir) return `${encabezado}\n\n*Saldo a pagar al recibir: ${saldoLinea}*\n\n${comoEnvio}\n\n${direccion}`
@@ -155,7 +155,7 @@ export function mensajeWhatsAppEstado(estado: EstadoPedido, data: { nombre?: str
       ? `${saludo} Su pedido ${data.codigo} ya está *disponible para entrega*.\n\nSu pedido *ya está pagado por completo*. Lo único que faltaría es el *costo del envío*; indíquenos a dónde lo desea y coordinamos la entrega.\n\n${envioTexto}`
       : `${saludo} Su pedido ${data.codigo} ya está *disponible para entrega*.\n\n*Saldo pendiente: ${saldoLinea}*\n\n*Tiene 2 días* para confirmar o cancelar su pedido sin costo. Después de esos 2 días se cobra *US$ 5 por cada día* que el pedido permanezca en bodega.\n\n${envioTexto}\n\nCuentas para el pago:\n\n${cuentasTexto()}\n\nCuando realice el depósito, envíenos el comprobante por aquí.`),
     pagado: `${saludo} Confirmamos el pago de su pedido ${data.codigo}. ✅ Ya no se acumula ningún cargo por bodega. Coordinamos la entrega y le avisamos. ${seguimiento}`,
-    empaquetado: `${saludo} ¡Buenas noticias! Su pedido ${data.codigo} ya está *empaquetado y listo para envío*. ${envioEnPrecio ? 'Se lo enviamos por Cargotrans hasta su casa.' : esManagua(data.departamento, data.ciudad) ? 'Sale con nuestro delivery a domicilio.' : 'Ya va en camino a su departamento.'} Le enviamos una foto de su paquete para que lo tenga presente. ${seguimiento}`,
+    empaquetado: `${saludo} ¡Buenas noticias! Su pedido ${data.codigo} ya está *empaquetado y listo para envío*. ${envioEnPrecio ? 'Se lo enviamos hasta su casa.' : esManagua(data.departamento, data.ciudad) ? 'Sale con nuestro delivery a domicilio.' : 'Ya va en camino a su departamento.'} Le enviamos una foto de su paquete para que lo tenga presente. ${seguimiento}`,
     entregado: `${saludo} Su pedido ${data.codigo} fue entregado. Gracias por comprar en Hausline.`,
     cancelado: `${saludo} El pedido ${data.codigo} fue cancelado. Escríbanos si necesita ayuda.`,
     incidencia: `${saludo} Estamos revisando una novedad con su pedido ${data.codigo}. Le avisaremos pronto. ${seguimiento}`,

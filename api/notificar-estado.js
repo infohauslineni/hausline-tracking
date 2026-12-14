@@ -1022,7 +1022,7 @@ async function datosEntregaCorreo(codigo, factura) {
   const lugar = [d.direccion, d.departamento].filter(Boolean).join(', ')
   const filas = [
     lugar ? `📍 <strong>Entrega en:</strong> ${esc(lugar)}${d.referencia ? ` (${esc(d.referencia)})` : ''}` : '📍 <strong>Todavía no tenemos su dirección de entrega.</strong>',
-    envio === 0 ? '🚚 <strong>Envío:</strong> <strong style="color:#1E7A3C">gratis</strong>, por Cargotrans hasta su casa' : envio != null ? `🚚 <strong>Envío:</strong> ${us(envio)} (${cs(envio)})` : '🚚 <strong>Envío:</strong> a cotizar',
+    envio === 0 ? '🚚 <strong>Envío:</strong> <strong style="color:#1E7A3C">gratis</strong>, hasta su casa' : envio != null ? `🚚 <strong>Envío:</strong> ${us(envio)} (${cs(envio)})` : '🚚 <strong>Envío:</strong> a cotizar',
     envio === 0 && saldo <= 0.01 ? '💵 <strong>Pagado por completo</strong>, no tiene que pagar nada más.' : envio != null ? `💵 <strong>Total a pagar con envío:</strong> ${us(saldo + envio)} (${cs(saldo + envio)})` : null,
   ].filter(Boolean)
   return {
