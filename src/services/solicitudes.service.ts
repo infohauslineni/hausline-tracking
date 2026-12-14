@@ -43,6 +43,10 @@ export type Solicitud = {
   // Cómo eligió pagar en la tienda: transferencia (precio normal) o tarjeta (Pocket, con la
   // comisión encima; el link de pago se le manda a mano). Sin la migración 202612030001: undefined.
   metodo_pago?: 'transferencia' | 'tarjeta' | null
+  // Envío fuera de Nicaragua: cargo fijo sumado al total (solo en el primer encargo del grupo)
+  // y país elegido. Sin la migración 202612140001: undefined.
+  envio_internacional?: number | null
+  cliente_pais?: string | null
 }
 
 function requireSupabase() { if (!supabase) throw new Error('Supabase no está configurado.'); return supabase }

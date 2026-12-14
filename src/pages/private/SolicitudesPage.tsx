@@ -406,6 +406,7 @@ function SolicitudCard({ s, busy, onConfirm, onDiscard, enCamino, inmediata }: {
       <div className="text-right">
         <strong className="font-display block text-xl font-bold tracking-tight">{usd(s.total)}</strong>
         <span className="font-mono text-xs text-[#8ec5ff]">{nio(s.total_nio)}</span>
+        {Number(s.envio_internacional) > 0 && <span className="mt-1 block text-[11px] font-semibold text-[#8ec5ff]">Incluye envío internacional{s.cliente_pais ? ` (${s.cliente_pais})` : ''}: {usd(Number(s.envio_internacional))}</span>}
         {abono50 && <span className="mt-1 block text-[11px] font-semibold text-amber-300">Abona 50%: {usd(s.abono)}</span>}
       </div>
     </div>
