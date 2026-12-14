@@ -6,8 +6,8 @@ import { cerrarEmail, reservarEmail } from './_email-eventos.js'
 import { automatizaciones, historiaEntregaInmediata, pedirResenasAhora } from './_automatico.js'
 import { hacerRespaldo } from './_respaldo.js'
 import { enviarCorreoCuponCliente, enviarCorreoRedes } from './_correo-auto.js'
-import { leerLista, quitarDeLista, revisionCompleta } from './_rebotes.js'
-import { resenaPublica } from './_resena-publica.js'
+import { agregarALista, leerLista, quitarDeLista, revisionCompleta } from './_rebotes.js'
+import { resenaEstado, resenaPublica } from './_resena-publica.js'
 
 // La tarea de cada 15 min hace varias cosas (avisos, recordatorios, reporte): le damos margen.
 export const config = { maxDuration: 60 }
@@ -341,6 +341,11 @@ async function correosNoFuncionanPanel(response, body, authorization) {
     let resultado = null
     if (accion === 'revisar') { const r = await revisionCompleta(); resultado = { nuevos: r.nuevos.length, revisadosImap: r.revisadosImap, correosRevisados: r.correosRevisados, errorImap: r.errorImap } }
     if (accion === 'quitar' && body.correo) await quitarDeLista(String(body.correo), admin)
+    if (accion === 'agregar') {
+      const correo = String(body.correo ?? '').trim().toLowerCase()
+      if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(correo)) return response.status(200).json({ ok: false, error: 'Escribí un correo válido.' })
+      await agregarALista([{ correo, motivo: 'bloqueado a mano desde el panel' }], {}, admin, { manual: true })
+    }
     const { lista, revisado_at } = await leerLista(admin)
     return response.status(200).json({ ok: true, lista, revisado_at, resultado })
   } catch (e) {
@@ -910,6 +915,7 @@ export default async function handler(request, response) {
   if (body.fotosPublicas) return fotosPedidoPublico(response, body)
   // Reseña desde la tienda (con foto opcional). Sin sesión: basta el código del pedido.
   if (body.resenaPublica) return resenaPublica(response, body)
+  if (body.resenaEstado) return resenaEstado(response, body)
 
   // Reenvío manual desde el panel (JWT del usuario, no el secreto del webhook).
   if (body.resend) return reenviarFotosEtapa(request, response, body, authorization)
@@ -1101,7 +1107,9 @@ async function procesarAvisoPedido(body, response) {
   try {
     // Disponible: dirección guardada + envío predeterminado + total con envío y botón para confirmar.
     const entrega = estado === 'disponible_entrega' ? await datosEntregaCorreo(record.codigo, factura).catch((e) => { console.error('entrega correo:', e?.message); return null }) : null
-    await enviarCorreoPedido({ correo, nombre, codigo: record.codigo, estado, esNuevo, factura, fotos, pedirResena, entrega })
+    // Producto original (comprado en una tienda en línea): el correo no habla de control de calidad.
+    const original = record.es_original ? { tienda: record.tienda_original || null } : null
+    await enviarCorreoPedido({ correo, nombre, codigo: record.codigo, estado, esNuevo, factura, fotos, pedirResena, entrega, original })
   } catch (sendError) {
     await cerrarEmail(reserva.id, sendError?.message || 'error de envío')
     return response.status(502).json({ ok: false, error: 'No se pudo enviar el correo' })

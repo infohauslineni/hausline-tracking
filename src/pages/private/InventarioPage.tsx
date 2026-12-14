@@ -1,12 +1,12 @@
-import { Boxes, CircleDollarSign, Smartphone, Zap, ImagePlus, Layers, PackageCheck, Plus, Printer, Scissors, Search, ShoppingBag, TrendingUp, Truck, Wallet, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Boxes, CircleDollarSign, ImagePlus, Layers, PackageCheck, Plus, Printer, Scissors, Search, ShoppingBag, Smartphone, Trash2, TrendingUp, Truck, Wallet, X, Zap } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useEstadoVista } from '../../hooks/useEstadoVista'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Modal } from '../../components/ui/Modal'
 import { CuentaSelect, type DestinoPago } from '../../components/finanzas/CuentaSelect'
 import { subirImagenCatalogo } from '../../services/catalogoImagenes.service'
-import { registrarComisionTarjeta, actualizarInversion, cambiarEstadoInversion, eliminarInversion, listarInversiones, listarProductos, listarVentasStock, obtenerTipoCambio, abonarInversion, pagarInversion, registrarCompraLibre, separarCompraLibre, venderStockInmediato, type VentaStock } from '../../services/comercial.service'
+import { registrarComisionTarjeta, actualizarInversion, cambiarEstadoInversion, eliminarInversion, listarInversiones, listarProductos, listarVentasStock, obtenerTipoCambio, abonarInversion, pagarInversion, registrarCompraLibre, separarCompraLibre, venderStockInmediato, type VentaStock, autoSincronizarCatalogo } from '../../services/comercial.service'
 import type { Inversion, Producto } from '../../types/domain'
 import { enviarReciboStockCorreo, imprimirReciboStock } from '../../utils/reciboStock'
 import { resolverImagenCatalogo } from '../../utils/catalogoImagen'
@@ -22,6 +22,8 @@ import { LibresTabs } from '../../components/layout/LibresTabs'
 import { ProductoImg } from '../../components/ui/ProductoImg'
 import { esEtapaCompra, etapaDeCompra, estadoPedidoDesdeEtapa } from '../../utils/compraEtapa'
 import { CompraLoteModal } from '../../components/inventario/CompraLoteModal'
+import { buscarEnTienda, useCatalogoTienda } from '../../hooks/useCatalogoTienda'
+import { prepararLlegaPronto, republicarCompras, type EstadoEnTienda } from '../../services/productosTienda.service'
 import { PagarVariasModal, RepartirEnvioModal } from '../../components/inventario/VariasComprasModals'
 import { pagadoInversion, porPagarInversion, tallasDeTexto } from '../../utils/compraPago'
 import { loteDe } from '../../utils/repartoCompra'
@@ -94,10 +96,29 @@ export function InventarioPage() {
     finally { setArmandoHistoria(false) }
   }
   const [enCaminoTienda, setEnCaminoTienda] = useState<Set<string>>(new Set())
+  const [eiCargado, setEiCargado] = useState(false)
+  // Por qué una compra en camino no sale en "Llega pronto" (borrador, oculto, código que no existe).
+  const [estadoTienda, setEstadoTienda] = useState<Record<string, EstadoEnTienda>>({})
   // Colores de cada producto de la tienda (para elegir cuáles hay en Entrega inmediata).
   const [coloresTienda, setColoresTienda] = useState<Record<string, string[]>>({})
-  const cargarEI = () => { void fetch('/api/catalogo', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).then((c: ProductoEI[]) => { const lista = Array.isArray(c) ? c : []; setEi(lista.filter((p) => p.entrega_inmediata)); setEnCaminoTienda(new Set(lista.filter((p) => p.en_camino).map((p) => p.codigo.toUpperCase()))); setColoresTienda(Object.fromEntries(lista.map((p) => [p.codigo.toUpperCase(), p.colores ?? []]))) }).catch(() => setEi([])) }
+  const cargarEI = () => { void fetch('/api/catalogo', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).then((c: ProductoEI[]) => { const lista = Array.isArray(c) ? c : []; setEi(lista.filter((p) => p.entrega_inmediata)); setEnCaminoTienda(new Set(lista.filter((p) => p.en_camino).map((p) => p.codigo.toUpperCase()))); setEiCargado(true); setColoresTienda(Object.fromEntries(lista.map((p) => [p.codigo.toUpperCase(), p.colores ?? []]))) }).catch(() => setEi([])) }
   useEffect(cargarEI, [])
+  // Compras "en camino" que deberían salir en la tienda y no salen: se deja el producto listo
+  // (si es de los originales de la tienda se le crea su fila) y se vuelven a mandar. Una vez por código.
+  const intentados = useRef(new Set<string>())
+  useEffect(() => {
+    if (!eiCargado) return
+    const pend = items.filter((i) => i.estado === 'en_transito' && i.mostrar_tienda !== false && (i.codigo ?? '').trim()
+      && !enCaminoTienda.has((i.codigo ?? '').trim().toUpperCase()) && !intentados.current.has((i.codigo ?? '').trim().toUpperCase()))
+    if (!pend.length) return
+    const cods = [...new Set(pend.map((i) => (i.codigo ?? '').trim().toUpperCase()))]
+    cods.forEach((c) => intentados.current.add(c))
+    void prepararLlegaPronto(cods).then(async (r) => {
+      setEstadoTienda((e) => ({ ...e, ...r }))
+      const ids = pend.filter((i) => ['ok', 'creado'].includes(r[(i.codigo ?? '').trim().toUpperCase()] ?? '')).map((i) => i.id)
+      if (ids.length) { await republicarCompras(ids); setTimeout(cargarEI, 4000) }
+    }).catch(() => undefined)
+  }, [items, enCaminoTienda, eiCargado])
   const [poniendoEI, setPoniendoEI] = useState<Inversion | null>(null)
   const [quitandoEI, setQuitandoEI] = useState<string | null>(null)
   const quitarEI = async (codigo: string, nombre: string) => {
@@ -114,6 +135,10 @@ export function InventarioPage() {
     void contarFotosInversiones().then(setFotosCount).catch(() => undefined)
   }
   useEffect(load, [])
+  // Precios: si se cambió un precio en la tienda (admin.html), la sincronización lo pasa a productos
+  // y la base lo copia a las compras que siguen a la venta. Al abrir Compras libres se sincroniza ya
+  // para no ver un precio viejo.
+  useEffect(() => { void autoSincronizarCatalogo(true).then((did) => { if (did) load() }) }, [])
   // Reimprime el recibo de un producto ya vendido, reconstruyendo cliente/monto de la venta registrada.
   const imprimirVendido = async (item: Inversion) => {
     const venta = ventas.find((v) => v.inversion_id === item.id)
@@ -148,6 +173,24 @@ export function InventarioPage() {
       .sort((a, b) => statusOrder[a.estado] - statusOrder[b.estado] || b.fecha.localeCompare(a.fecha) || (loteDe(a.notas) ?? '').localeCompare(loteDe(b.notas) ?? ''))
   }, [items, search, filter])
   const seleccionadas = useMemo(() => items.filter((i) => seleccion.has(i.id)), [items, seleccion])
+  // Lote de la selección (si todas las seleccionadas son de la misma compra en conjunto).
+  const loteSeleccion = (() => { const ls = new Set(seleccionadas.map((i) => loteDe(i.notas))); const l = ls.size === 1 ? [...ls][0] : null; return l ? { id: l, unidades: lotes.get(l) ?? seleccionadas.length, porPagar: items.some((c) => loteDe(c.notas) === l && porPagar(c)) } : null })()
+  const [loteAgregar, setLoteAgregar] = useState<{ id: string; unidades: number; porPagar?: boolean } | null>(null)
+  const [borrandoVarias, setBorrandoVarias] = useState(false)
+  // Eliminar varias: las que están ligadas a un pedido de cliente no se tocan (se borran desde el pedido).
+  const eliminarVarias = async () => {
+    const ligadas = seleccionadas.filter((i) => i.pedido_id)
+    const borrar = seleccionadas.filter((i) => !i.pedido_id)
+    if (!borrar.length) { toast.error('Las seleccionadas están ligadas a pedidos de clientes: no se borran desde aquí.'); return }
+    const pagadas = borrar.filter((i) => !porPagar(i)).length
+    if (!window.confirm(`¿Eliminar ${borrar.length} ${borrar.length === 1 ? 'compra' : 'compras'} de Compras libres?${pagadas ? ` Lo que ya estaba pagado (${pagadas}) vuelve a Mi cuenta.` : ''}${ligadas.length ? ` (${ligadas.length} ligada${ligadas.length === 1 ? '' : 's'} a pedidos no se tocan.)` : ''} No se puede deshacer.`)) return
+    setBorrandoVarias(true)
+    const ok: string[] = []
+    for (const i of borrar) { try { await eliminarInversion(i.id); ok.push(i.id) } catch { /* sigue con las demás */ } }
+    setItems((all) => all.filter((c) => !ok.includes(c.id))); setSeleccion(new Set()); setBorrandoVarias(false)
+    if (ok.length === borrar.length) toast.success(`${ok.length} ${ok.length === 1 ? 'compra eliminada' : 'compras eliminadas'}.`)
+    else toast.error(`Se eliminaron ${ok.length} de ${borrar.length}. Probá de nuevo con las que quedaron.`)
+  }
   const elegirLote = (lote: string) => setSeleccion(new Set(items.filter((i) => loteDe(i.notas) === lote && i.estado !== 'descartado').map((i) => i.id)))
   const detalle = detalleId ? items.find((i) => i.id === detalleId) ?? null : null
   // Mostrar / ocultar en la tienda sin tocar el estado (la base de datos avisa al catálogo sola).
@@ -245,7 +288,7 @@ export function InventarioPage() {
         const cod = (item.codigo ?? '').trim().toUpperCase()
         const lote = loteDe(item.notas)
         return <CompraFila key={item.id} item={item} costo={totalCost(item)} fotos={fotosCount[item.id] ?? 0}
-          enEI={!!cod && (ei ?? []).some((p) => p.codigo.toUpperCase() === cod)} enCaminoPublicado={!!cod && enCaminoTienda.has(cod)}
+          enEI={!!cod && (ei ?? []).some((p) => p.codigo.toUpperCase() === cod)} enCaminoPublicado={!!cod && enCaminoTienda.has(cod)} estadoTienda={cod ? estadoTienda[cod] : undefined}
           seleccionado={seleccion.has(item.id)} onSeleccionar={() => alternar(item.id)}
           lote={lote ? lotes.get(lote) : undefined} onLote={lote ? () => elegirLote(lote) : undefined}
           onDetalles={() => setDetalleId(item.id)} />
@@ -256,6 +299,9 @@ export function InventarioPage() {
       <span className="mr-auto px-1 text-sm"><b>{seleccion.size}</b> {seleccion.size === 1 ? 'seleccionada' : 'seleccionadas'} <span className="text-xs text-muted">· costo {usdTxt(seleccionadas.reduce((s, i) => s + totalCost(i), 0))}</span></span>
       <button className="subtle-button" onClick={() => setEnviando(seleccionadas)}><Truck size={15} /> Repartir envío</button>
       <button className="subtle-button text-amber-100!" disabled={!seleccionadas.some((i) => porPagar(i))} onClick={() => setPagandoVarias(seleccionadas.filter((i) => porPagar(i)))}><Wallet size={15} /> Pagar juntas</button>
+      {seleccionadas.some((i) => porPagar(i)) && <button className="subtle-button" title="Pagar estas compras junto con pedidos de clientes en un solo pago" onClick={() => navigate('/pedidos?pagar=proveedor')}><Wallet size={15} /> Pagar con pedidos</button>}
+      {loteSeleccion && <button className="subtle-button" onClick={() => { setLoteAgregar(loteSeleccion); setLoteOpen(true) }}><Plus size={15} /> Agregar al lote</button>}
+      <button className="subtle-button text-[#e5484d]!" disabled={borrandoVarias} onClick={() => void eliminarVarias()}><Trash2 size={15} /> {borrandoVarias ? 'Eliminando…' : 'Eliminar'}</button>
       <button className="icon-button" onClick={() => setSeleccion(new Set())} aria-label="Quitar selección"><X size={16} /></button>
     </div>}
     {detalle && !preview && !fotosDe && !fichaDe && !linkDe && !poniendoEI && !selling && !paying && !open && (() => {
@@ -267,7 +313,7 @@ export function InventarioPage() {
       return <Modal open ancho="amplio" onClose={() => setDetalleId(null)} title="Detalles de la compra" description={`${item.codigo ? `${item.codigo} · ` : ''}comprada el ${new Date(item.fecha + 'T12:00:00').toLocaleDateString('es-NI', { day: 'numeric', month: 'short', year: 'numeric' })}`}>
         {Number(item.cantidad) > 1 && activo(item.estado) && <div className="mb-3 flex flex-col gap-2 rounded-xl border border-amber-300/30 bg-amber-300/[.06] p-3 text-xs sm:flex-row sm:items-center sm:justify-between"><span className="text-amber-100">Esta compra tiene <b>{item.cantidad} pares</b> en un solo registro: si vendés o apartás uno, se marcan todos. Separala para manejar cada par aparte.</span><button className="subtle-button shrink-0" onClick={() => void separar(item)}><Scissors size={14} /> Separar por talla</button></div>}
         <CompraCard enModal item={item} costo={totalCost(item)} pendiente={porPagarInversion(item, totalCost(item) - linkedExpenses(item))} gastosAsociados={linkedExpenses(item)}
-          enEI={!!cod && (ei ?? []).some((p) => p.codigo.toUpperCase() === cod)} enCaminoPublicado={!!cod && enCaminoTienda.has(cod)}
+          enEI={!!cod && (ei ?? []).some((p) => p.codigo.toUpperCase() === cod)} enCaminoPublicado={!!cod && enCaminoTienda.has(cod)} estadoTienda={cod ? estadoTienda[cod] : undefined}
           fotos={fotosCount[item.id] ?? 0} quitandoEI={quitandoEI === (item.codigo ?? '').trim()} imprimiendo={printingId === item.id}
           onEstado={(estado) => void updateStatus(item, estado)} onVer={luego(() => setPreview(item))} onEditar={luego(() => { setEditing(item); setOpen(true) })}
           onEliminar={luego(() => void remove(item))} onPagar={luego(() => setPaying(item))} onFotos={luego(() => setFotosDe(item))} onEntregaInmediata={luego(() => setPoniendoEI(item))}
@@ -278,7 +324,7 @@ export function InventarioPage() {
     {!items.length && <div className="mt-6 rounded-2xl border border-dashed border-line p-10 text-center text-sm text-muted">Todavía no hay compras libres. Registrá lo que compraste por tu cuenta para vender, esté pagado o no.</div>}
     {items.length > 0 && !visible.length && <div className="mt-6 rounded-2xl border border-dashed border-line p-10 text-center text-sm text-muted">Ningún producto coincide con esta búsqueda.</div>}
     <ProductModal open={open} item={editing} inicial={inicial} products={products} onClose={() => { setOpen(false); setEditing(null); setInicial(null) }} onSaved={(guardadas) => { setItems((all) => editing ? all.map((current) => guardadas.find((g) => g.id === current.id) ?? current) : [...guardadas, ...all]); setOpen(false); setEditing(null); setInicial(null) }} />
-    <CompraLoteModal open={loteOpen} products={products} onClose={() => setLoteOpen(false)} onSaved={(creadas) => { setItems((all) => [...creadas, ...all]); setLoteOpen(false); setFilter('activos'); load() }} />
+    <CompraLoteModal open={loteOpen} products={products} loteExistente={loteAgregar} onClose={() => { setLoteOpen(false); setLoteAgregar(null) }} onSaved={(creadas) => { setItems((all) => [...creadas, ...all]); setLoteOpen(false); setLoteAgregar(null); setSeleccion(new Set()); setFilter('activos'); load() }} />
     <RepartirEnvioModal items={enviando} onClose={() => setEnviando(null)} onListo={() => { setEnviando(null); setSeleccion(new Set()); load() }} />
     <PagarVariasModal items={pagandoVarias} onClose={() => setPagandoVarias(null)} onPagadas={(pagadas) => { setItems((all) => all.map((c) => pagadas.find((p) => p.id === c.id) ?? c)); setPagandoVarias(null); setSeleccion(new Set()) }} />
     <SellModal item={selling} onClose={() => setSelling(null)} onSold={(item) => { setItems((all) => all.map((current) => current.id === item.id ? item : current)); setSelling(null); void listarVentasStock().then(setVentas).catch(() => undefined) }} />
@@ -417,13 +463,23 @@ function ProductModal({ open, item, inicial, products, onClose, onSaved }: { ope
   const [destino, setDestino] = useState<DestinoPago>({ cuentaId: null, montoCuenta: 0 })
   const [tipoCambio, setTipoCambio] = useState(37)
   const [saving, setSaving] = useState(false)
+  // Si se escribió un código antes de que cargara el catálogo, se completa apenas llega.
+  const tienda = useCatalogoTienda(open, (lista) => setForm((f) => {
+    if (!f.codigo.trim() || f.producto.trim()) return f
+    const t = buscarEnTienda(lista, f.codigo)
+    return t ? { ...f, producto: t.nombre, marca: t.marca, precio_venta_estimado: f.precio_venta_estimado || (t.precioVenta > 0 ? String(t.precioVenta) : '') } : f
+  }))
   useEffect(() => { if (!open) return; setFile(null); setDestino({ cuentaId: null, montoCuenta: 0 }); void obtenerTipoCambio().then(setTipoCambio).catch(() => undefined); setForm(item ? { fecha: item.fecha.slice(0, 10), producto_id: item.producto_id ?? '', codigo: item.codigo ?? '', producto: item.producto, marca: item.marca ?? '', talla_color: item.talla_color ?? '', cantidad: String(item.cantidad), costo_unitario: String(item.costo_unitario), gastos_adicionales: String(item.gastos_adicionales), precio_venta_estimado: String(item.precio_venta_estimado), metodo: 'Transferencia', notas: item.notas ?? '', tracking: item.tracking ?? '', transportista: item.transportista ?? '', url_tracking: item.url_tracking ?? '', llega_aprox: item.llega_aprox ?? '', mostrar_tienda: item.mostrar_tienda !== false, preparando: false, pago: porPagar(item) ? 'pendiente' : 'antes', adelanto: '', porTalla: false, estado: item.estado } : { ...empty, ...(inicial ?? {}) }) }, [item, open, inicial])
 
   // Al escribir el código se completa todo solo (nombre, marca, precios y foto) si coincide con un producto del catálogo.
   const aplicarCodigo = (codigo: string) => {
     const buscado = codigo.trim().toLowerCase()
     const product = buscado ? products.find((entry) => entry.codigo?.trim().toLowerCase() === buscado) : undefined
-    setForm((current) => product ? { ...current, codigo, producto_id: product.id, producto: product.nombre, marca: product.marca || '', costo_unitario: String(product.precio_compra ?? ''), precio_venta_estimado: String(product.precio_venta ?? '') } : { ...current, codigo, producto_id: '' })
+    // Si no está en la lista interna, se busca en el catálogo de la tienda (productos nuevos).
+    const t = product ? null : buscarEnTienda(tienda, codigo)
+    setForm((current) => product ? { ...current, codigo, producto_id: product.id, producto: product.nombre, marca: product.marca || '', costo_unitario: String(product.precio_compra ?? ''), precio_venta_estimado: String(product.precio_venta ?? '') }
+      : t ? { ...current, codigo, producto_id: '', producto: t.nombre, marca: t.marca, precio_venta_estimado: t.precioVenta > 0 ? String(t.precioVenta) : current.precio_venta_estimado }
+      : { ...current, codigo, producto_id: '' })
   }
 
   const submit = async (event: FormEvent) => {
@@ -475,11 +531,11 @@ function ProductModal({ open, item, inicial, products, onClose, onSaved }: { ope
   const total = Number(form.costo_unitario) * Number(form.cantidad) + Number(form.gastos_adicionales)
   const updateNumber = (field: 'cantidad' | 'costo_unitario' | 'gastos_adicionales' | 'precio_venta_estimado', value: string) => setForm({ ...form, [field]: value })
   // Foto automática de la web: primero por producto elegido en el desplegable, si no, por el código escrito.
-  const catalogImagen = useMemo(() => {
+  const catalogImagen = (() => {
     const codigo = form.codigo.trim().toLowerCase()
     const match = products.find((product) => product.id === form.producto_id) ?? (codigo ? products.find((product) => product.codigo?.trim().toLowerCase() === codigo) : undefined)
-    return match?.imagen ?? null
-  }, [products, form.producto_id, form.codigo])
+    return match?.imagen ?? buscarEnTienda(tienda, form.codigo)?.imagen ?? null
+  })()
   const usaCatalogo = !file && !item?.imagen && Boolean(catalogImagen)
   const previewSrc = file ? null : (item?.imagen ?? catalogImagen)
 

@@ -1,10 +1,10 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Crop, ExternalLink, Camera, ImagePlus, LoaderCircle, Star, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Copy, ExternalLink, Camera, ImagePlus, LoaderCircle, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useAuth } from '../../contexts/AuthContext'
 import {
-  actualizarCache, borrarProductoTienda, CATEGORIAS, codigosOcupados, conectadoCatalogo, costoDe, disponibilidad, guardarAnticipo, guardarCosto, ETIQUETAS, estadoDe, guardarProductoTienda, linkProducto,
+  actualizarCache, borrarProductoTienda, CATEGORIAS, codigosOcupados, conectadoCatalogo, costoDe, disponibilidad, guardarAnticipo, guardarCosto, guardarPrecioTracking, ETIQUETAS, estadoDe, guardarProductoTienda, linkProducto,
   listarProductosTienda, ordenarTallas, productosEnCache, SUBCATEGORIAS, sugerirCodigo, TALLAS_CALZADO, TALLAS_ROPA, TIPOS_ROPA,
   type DatosTienda, type EstadoTienda, type FotoTienda, type ProductoTienda,
   filaFresca,
@@ -16,6 +16,7 @@ import { abrirPostInstagram } from '../../utils/instagramPost'
 import { EstadoChip } from './TiendaProductosPage'
 import { ConectarTienda } from './VentaLibrePage'
 import { EncuadreFotoModal } from '../../components/tienda/EncuadreFotoModal'
+import { FotosOrdenables } from '../../components/tienda/FotosOrdenables'
 
 // FICHA DEL PRODUCTO (estilo Shopify). Columna principal: título, descripción, fotos, precio,
 // tallas y disponibilidad, tiempos. Columna lateral: estado, organización, etiquetas y la tarjeta
@@ -26,6 +27,12 @@ type EstadoTalla = 'encargo' | 'ei'
 const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
 const vacio = (): DatosTienda => ({ codigo: '', nombre: '', marca: '', categoria: 'Hombre', subcategoria: 'Calzado', precio: 0, cotizar: false, precioOferta: 0, promocionHasta: '', descripcion: '', tallas: [], colores: [], imagen: '', imagenes: [], destacadoNuevo: true, entregaInmediata: false, tallasEntregaInmediata: [], coloresEntregaInmediata: [] })
 const num = (v: string) => (v.trim() === '' ? 0 : Number(v.replace(',', '.')) || 0)
+// Campo de dinero: guarda el texto mientras se escribe (si no, "170." se volvía 170 y no dejaba poner .99).
+function InputDinero({ valor, onValor, ...resto }: { valor: number | null | undefined; onValor: (n: number) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [texto, setTexto] = useState(valor ? String(valor) : '')
+  useEffect(() => { setTexto((t) => (num(t) === (valor || 0) ? t : valor ? String(valor) : '')) }, [valor])
+  return <input {...resto} inputMode="decimal" value={texto} onChange={(e) => { const v = e.target.value.replace(/[^0-9.,]/g, ''); setTexto(v); onValor(num(v)) }} />
+}
 
 export function ProductoTiendaPage() {
   const { codigo: param = '' } = useParams()
@@ -60,7 +67,6 @@ export function ProductoTiendaPage() {
   const [guardando, setGuardando] = useState(false)
   const [confirmarBorrar, setConfirmarBorrar] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const arrastrando = useRef<number | null>(null)
 
   const cargarEn = (p: ProductoTienda | null) => {
     const datos = p ? { ...vacio(), ...p.datos } : vacio()
@@ -143,7 +149,6 @@ export function ProductoTiendaPage() {
     const nuevas = Array.from(files).filter((f) => f.type.startsWith('image/')).map((file) => ({ url: URL.createObjectURL(file), file }))
     setFotos((f) => [...f, ...nuevas]); setSucio(true)
   }
-  const moverFoto = (i: number, a: number) => { setFotos((f) => { if (a < 0 || a >= f.length) return f; const n = [...f]; const [x] = n.splice(i, 1); n.splice(a, 0, x); return n }); setSucio(true) }
   const quitarFoto = (i: number) => { setFotos((f) => f.filter((_, j) => j !== i)); setSucio(true) }
 
   // Tallas → campos que lee la tienda. Una talla en Nicaragua cuenta también como talla del producto;
@@ -163,6 +168,8 @@ export function ProductoTiendaPage() {
       if (Math.abs(costo - costoBase) > 0.004) { try { await guardarCosto(datos, costo); setCostoBase(costo) } catch (e) { toast.error(e instanceof Error ? e.message : 'No se pudo guardar el costo.') } }
       // El anticipo fijo también va directo a la base del panel (la que crea el encargo), sin esperar la sincronización.
       if ((Number(datos.anticipo) || 0) !== (Number(previo?.datos.anticipo) || 0)) await guardarAnticipo(datos)
+      // El precio también pasa ya a Compras libres (las compras que siguen a la venta toman el precio nuevo).
+      try { await guardarPrecioTracking(datos) } catch (e) { toast.error(e instanceof Error ? e.message : 'No se pudo actualizar el precio en Compras libres.') }
       const prod: ProductoTienda = { codigo: datos.codigo, datos, origen: previo?.origen === 'original' ? 'editado' : previo?.origen ?? 'nuevo', activo: estado === 'activo', id: previo?.id ?? null, creado: previo?.creado ?? new Date().toISOString() }
       actualizarCache(prod, previo?.codigo)
       setTodos((l) => [prod, ...l.filter((x) => x.codigo.toUpperCase() !== (previo?.codigo ?? datos.codigo).toUpperCase())])
@@ -225,26 +232,11 @@ export function ProductoTiendaPage() {
           <Campo label="Descripción"><textarea className="campo min-h-28" value={d.descripcion} onChange={(e) => cambiar('descripcion', e.target.value)} placeholder="Materiales, detalles, cómo le queda…" /></Campo>
         </Seccion>
 
-        <Seccion titulo="Fotos" ayuda="La primera es la principal. Arrastrá (o usá las flechas) para ordenarlas.">
-          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-            {fotos.map((ft, i) => <div key={ft.url} draggable onDragStart={() => { arrastrando.current = i }} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (arrastrando.current !== null) moverFoto(arrastrando.current, i); arrastrando.current = null }}
-              className={`group relative overflow-hidden rounded-xl border border-line bg-white/[0.02] ${i === 0 ? 'col-span-2 row-span-2' : ''}`}>
-              <img src={resolverImagenCatalogo(ft.url)} alt="" className="aspect-square w-full object-cover" />
-              <div className="pointer-events-none absolute left-1.5 top-1.5 flex flex-wrap gap-1">
-                {i === 0 && <span className="inline-flex items-center gap-1 rounded-md bg-[#1a1a1a] px-1.5 py-0.5 text-[10px] font-semibold text-[#fff]"><Star size={10} fill="currentColor" /> Principal</span>}
-                {ft.file && <span className="rounded-md bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-[#fff]">Nueva</span>}
-              </div>
-              <button type="button" aria-label="Encuadrar foto" title="Encuadrar / centrar" onClick={() => setEncuadrando(i)} className="absolute right-1.5 top-1.5 inline-flex h-8 items-center gap-1 rounded-lg bg-[#fff]/90 px-2 text-[11px] font-semibold text-[#1a1a1a]"><Crop size={14} />{i === 0 && <span className="hidden sm:inline">Encuadrar</span>}</button>
-              <div className="absolute inset-x-1.5 bottom-1.5 flex justify-between gap-1">
-                <button type="button" aria-label="Mover a la izquierda" disabled={i === 0} onClick={() => moverFoto(i, i - 1)} className="grid size-8 place-items-center rounded-lg bg-[#fff]/90 text-[#1a1a1a] disabled:opacity-30"><ChevronLeft size={16} /></button>
-                <button type="button" aria-label="Quitar foto" onClick={() => quitarFoto(i)} className="grid size-8 place-items-center rounded-lg bg-[#fff]/90 text-[#b42318]"><Trash2 size={15} /></button>
-                <button type="button" aria-label="Mover a la derecha" disabled={i === fotos.length - 1} onClick={() => moverFoto(i, i + 1)} className="grid size-8 place-items-center rounded-lg bg-[#fff]/90 text-[#1a1a1a] disabled:opacity-30"><ChevronRight size={16} /></button>
-              </div>
-            </div>)}
-            <button type="button" onClick={() => fileRef.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); agregarFotos(e.dataTransfer.files) }} className="grid aspect-square place-items-center rounded-xl border-2 border-dashed border-line p-2 text-center text-xs font-medium text-muted hover:border-accent hover:text-accent">
+        <Seccion titulo="Fotos" ayuda="La primera es la principal. Arrastrá las fotos para ordenarlas (en el teléfono: mantené apretada una foto y movela) o tocá la estrella para hacerla principal.">
+          <FotosOrdenables fotos={fotos} onOrden={(nuevas) => { setFotos(nuevas); setSucio(true) }} onQuitar={quitarFoto} onEncuadrar={(i) => setEncuadrando(i)}
+            extra={<button type="button" onClick={() => fileRef.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); agregarFotos(e.dataTransfer.files) }} className="grid aspect-square place-items-center rounded-xl border-2 border-dashed border-line p-2 text-center text-xs font-medium text-muted hover:border-accent hover:text-accent">
               <span><ImagePlus size={22} className="mx-auto mb-1" />Agregar fotos</span>
-            </button>
-          </div>
+            </button>} />
           <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { agregarFotos(e.target.files); e.target.value = '' }} />
           <EncuadreFotoModal src={encuadrando !== null && fotos[encuadrando] ? resolverImagenCatalogo(fotos[encuadrando].url) : null} onClose={() => setEncuadrando(null)}
             onListo={(file) => {
@@ -264,14 +256,14 @@ export function ProductoTiendaPage() {
         <Seccion titulo="Precio">
           <label className="mb-3 flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" className="size-5" checked={d.cotizar} onChange={(e) => cambiar('cotizar', e.target.checked)} /> Precio a consultar (botón "Cotizar por WhatsApp")</label>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Campo label="Precio (US$)"><input className="campo" inputMode="decimal" disabled={d.cotizar} value={d.precio || ''} onChange={(e) => cambiar('precio', num(e.target.value))} placeholder="0.00" /></Campo>
-            <Campo label="Precio de oferta"><input className="campo" inputMode="decimal" disabled={d.cotizar} value={d.precioOferta || ''} onChange={(e) => cambiar('precioOferta', num(e.target.value))} placeholder="Sin oferta" /></Campo>
+            <Campo label="Precio (US$)"><InputDinero className="campo" disabled={d.cotizar} valor={d.precio} onValor={(n) => cambiar('precio', n)} placeholder="0.00" /></Campo>
+            <Campo label="Precio de oferta"><InputDinero className="campo" disabled={d.cotizar} valor={d.precioOferta} onValor={(n) => cambiar('precioOferta', n)} placeholder="Sin oferta" /></Campo>
             <Campo label="Oferta hasta"><input className="campo" type="date" disabled={!oferta} value={String(d.promocionHasta || '').slice(0, 10)} onChange={(e) => cambiar('promocionHasta', e.target.value ? `${e.target.value}T23:59:59` : '')} /></Campo>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Campo label="Precio en Entrega inmediata" ayuda="Vacío = el mismo precio"><input className="campo" inputMode="decimal" value={d.precioEntregaInmediata || ''} onChange={(e) => cambiar('precioEntregaInmediata', num(e.target.value))} placeholder="Igual al precio" /></Campo>
+            <Campo label="Precio en Entrega inmediata" ayuda="Vacío = el mismo precio"><InputDinero className="campo" valor={d.precioEntregaInmediata} onValor={(n) => cambiar('precioEntregaInmediata', n)} placeholder="Igual al precio" /></Campo>
             <Campo label="Costo (proveedor)" ayuda="Lo que te cuesta · no lo ve el cliente"><input className="campo" inputMode="decimal" value={costoTxt} onChange={(e) => { setCostoTxt(e.target.value); setSucio(true) }} placeholder="0.00" /></Campo>
-            <Campo label="Apartar con (US$)" ayuda={`Opcional · vacío = abono del 50 %${venta > 0 ? ` (${usd(Math.round(venta * 50) / 100)})` : ''}`}><input className="campo" inputMode="decimal" disabled={d.cotizar} value={d.anticipo || ''} onChange={(e) => cambiar('anticipo', num(e.target.value) || null)} placeholder="50 %" /></Campo>
+            <Campo label="Apartar con (US$)" ayuda={`Opcional · vacío = abono del 50 %${venta > 0 ? ` (${usd(Math.round(venta * 50) / 100)})` : ''}`}><InputDinero className="campo" disabled={d.cotizar} valor={d.anticipo} onValor={(n) => cambiar('anticipo', n || null)} placeholder="50 %" /></Campo>
           </div>
           {Number(d.anticipo) > 0 && venta > 0 && <p className="-mt-1 mb-3 text-xs text-muted">En la tienda sale <b>"Apartar con {usd(Math.min(Number(d.anticipo), venta))}"</b> en vez de "Abono 50 %". El cliente paga el resto ({usd(Math.max(0, venta - Number(d.anticipo)))}) antes de la entrega.</p>}
           <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg bg-white/[0.03] px-3 py-2.5 text-sm text-muted">

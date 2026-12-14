@@ -1,4 +1,7 @@
-import { RefreshCw, AlertTriangle, Ban, Banknote, Boxes, CalendarDays, Check, CheckCircle2, Clipboard, FileText, FolderUp, ImageUp, MessageCircle, Package, PackageCheck, Pencil, PiggyBank, Share2, Ticket, Truck, UserRound, Wallet, MapPin, X, Zap } from 'lucide-react'
+import { RefreshCw, AlertTriangle, Ban, Banknote, Boxes, CalendarDays, Check, CheckCircle2, Clipboard, FileText, FolderUp, ImageUp, MessageCircle, Package, PackageCheck, Pencil, PiggyBank, Share2, Ticket, Truck, UserRound, Wallet, MapPin, X, Zap, BadgeCheck } from 'lucide-react'
+import { esManagua } from '../../constants/nicaragua'
+import { costoEleccion, envioSugerido, type EleccionEnvio } from '../../constants/cargotrans'
+import { SelectorEnvioDepartamento } from '../../components/pedidos/SelectorEnvioDepartamento'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -16,15 +19,16 @@ import { Volver } from '../../components/layout/Navegacion'
 import { DireccionFichaCard } from '../../components/clientes/DireccionFichaCard'
 import { IngresoEnCuenta, INGRESO_VACIO, type Ingreso } from '../../components/finanzas/IngresoEnCuenta'
 import { Modal } from '../../components/ui/Modal'
-import { ESTADOS_ITEM, ESTADOS_PEDIDO, estadoLabel, etapaBase, mensajeWhatsAppEstado, mensajeWhatsAppReaparicion, motivoCancelacionLabel } from '../../constants/orders'
+import { ESTADOS_ITEM, estadoLabelPedido, estadosDelPedido, etapaBase, mensajeWhatsAppEstado, mensajeWhatsAppReaparicion, motivoCancelacionLabel } from '../../constants/orders'
 import { CancelarPedidoModal } from '../../components/pedidos/CancelarPedidoModal'
 import { DEMO_PEDIDOS } from '../../data/demo'
 import { isSupabaseConfigured } from '../../lib/supabase'
-import { cambioGarantiaDe, idPedidoPorCodigo, actualizarEstadoItem, actualizarEstadoPedido, anotarUltimoHistorial, actualizarPedidoCompleto, agregarEnvioPedido, cobrarPedido, esLineaEnvio, esLineaEnvioRapido, esPagaAlRecibir, marcarPagaAlRecibir, obtenerDisponibleDesde, obtenerPedido, pagarProveedorPedido, pasarPedidoAStock, sugerirCostoPedido, type CostoSugerido, type PagoProveedorInput } from '../../services/pedidos.service'
+import { cambioGarantiaDe, idPedidoPorCodigo, actualizarEstadoItem, actualizarEstadoPedido, anotarUltimoHistorial, actualizarPedidoCompleto, agregarEnvioPedido, cobrarPedido, esLineaEnvio, esLineaEnvioRapido, esPagaAlRecibir, marcarPagaAlRecibir, obtenerDisponibleDesde, obtenerPedido, pagarProveedorPedido, pasarPedidoAStock, sugerirCostoPedido, type CostoSugerido, type PagoProveedorInput, actualizarImagenItem, guardarOriginalPedido, limpiarDatosOriginal, type DatosOriginal } from '../../services/pedidos.service'
 import { useAuth } from '../../contexts/AuthContext'
 import type { FacturaData } from '../../services/factura.service'
 import { obtenerTipoCambio, registrarGasto } from '../../services/comercial.service'
 import { archivarComprobanteDrive, archivarPedidoDrive } from '../../services/archivos.service'
+import { subirImagenCatalogo } from '../../services/catalogoImagenes.service'
 import { MoneyField } from '../../components/ui/MoneyField'
 import { aUsd } from '../../utils/money'
 import type { EstadoItem, EstadoPedido, Moneda, Pedido, PedidoItem } from '../../types/domain'
@@ -93,6 +97,8 @@ export function PedidoDetailPage() {
   const [envioOpen, setEnvioOpen] = useState(false)
   const [envioMonto, setEnvioMonto] = useState('')
   const [envioNota, setEnvioNota] = useState('')
+  // Cargotrans / Bus / Sin envío para clientes de departamento (llena el monto y el detalle solo).
+  const [eleccionEnvio, setEleccionEnvio] = useState<EleccionEnvio | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [stockSaving, setStockSaving] = useState(false)
   const [verFactura, setVerFactura] = useState<FacturaData | null>(null)
@@ -261,10 +267,15 @@ export function PedidoDetailPage() {
   // Abre "Agregar envío" ya lleno con el costo de la dirección del cliente (Mi cuenta). Si es
   // "a cotizar", queda vacío para escribirlo. El admin confirma antes de sumarlo al pedido.
   const usarEnvio = (costoUsd: number | null, detalle: string) => {
-    setEnvioMonto(costoUsd != null ? String(costoUsd) : '')
-    setEnvioNota(detalle.slice(0, 120))
+    // Sin tarifa y cliente de departamento: se propone Cargotrans según su dirección (editable).
+    const cli = pedido?.clientes
+    const sugerido = costoUsd == null && cli && (cli.departamento || cli.ciudad) && !esManagua(cli.departamento, cli.ciudad)
+      ? costoEleccion(envioSugerido(cli.ciudad, cli.departamento), (cli.ciudad || cli.departamento || '').trim(), tipoCambio) : null
+    setEleccionEnvio(null)
+    setEnvioMonto(costoUsd != null ? String(costoUsd) : sugerido ? String(sugerido.usd) : '')
+    setEnvioNota((sugerido ? sugerido.detalle : detalle).slice(0, 120))
     setEnvioOpen(true)
-    if (costoUsd == null) toast.info('Esta dirección no tiene tarifa: escribí el costo del envío.')
+    if (costoUsd == null && !sugerido) toast.info('Esta dirección no tiene tarifa: escribí el costo del envío.')
   }
   const guardarEnvio = async () => {
     setSavingStatus(true)
@@ -332,7 +343,7 @@ export function PedidoDetailPage() {
   const qualityMessageReady = pedido.estado === 'control_calidad' && qualityPhotosReady
   // Costo del envío para el aviso de disponible (línea del pedido > tienda > dirección > ficha > zona).
   const envioAviso = costoEnvioPedido(pedido, envioDatos.direcciones, envioDatos.tarifas, tipoCambio)
-  const whatsappMessage = mensajeWhatsAppEstado(pedido.estado, { nombre: pedido.clientes?.nombre, codigo: pedido.codigo, url: publicUrl, saldo: Number(pedido.saldo), fotosCalidad: qualityMessageReady, tipoCambio, departamento: pedido.entrega_direccion?.departamento || pedido.clientes?.departamento, ciudad: pedido.entrega_direccion?.ciudad || pedido.clientes?.ciudad, envio: envioAviso, pagaAlRecibir: alRecibir })
+  const whatsappMessage = mensajeWhatsAppEstado(pedido.estado, { nombre: pedido.clientes?.nombre, codigo: pedido.codigo, url: publicUrl, saldo: Number(pedido.saldo), fotosCalidad: qualityMessageReady, tipoCambio, departamento: pedido.entrega_direccion?.departamento || pedido.clientes?.departamento, ciudad: pedido.entrega_direccion?.ciudad || pedido.clientes?.ciudad, envio: envioAviso, pagaAlRecibir: alRecibir, original: pedido.es_original ? { tienda: pedido.tienda_original, pedidoTienda: pedido.pedido_tienda, rastreo: pedido.rastreo_tienda, url: pedido.url_rastreo_tienda } : null })
   const costoReal = costoRealPedido(pedido)
   // El envío que paga el cliente no es ganancia (se le entrega al mensajero): se descuenta.
   const envioCliente = envioClientePasaLargo(pedido)
@@ -350,7 +361,7 @@ export function PedidoDetailPage() {
   return <div>
     <Volver destino="/pedidos" />
     <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-      <div><div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">{pedido.codigo}</h1><Status estado={pedido.estado} />{pedido.envio_rapido && <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-semibold text-accent"><Zap size={12} /> Envío rápido</span>}</div><p className="mt-2 text-sm text-muted">Creado el {new Intl.DateTimeFormat('es-NI', { dateStyle: 'long' }).format(new Date(pedido.fecha_pedido + 'T12:00:00'))}</p></div>
+      <div><div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">{pedido.codigo}</h1><Status estado={pedido.estado} />{pedido.envio_rapido && <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-semibold text-accent"><Zap size={12} /> Envío rápido</span>}{pedido.es_original && <span className="inline-flex items-center gap-1 rounded-full border border-accent/40 px-2.5 py-1 text-[11px] font-semibold text-accent"><BadgeCheck size={12} /> Original</span>}</div><p className="mt-2 text-sm text-muted">Creado el {new Intl.DateTimeFormat('es-NI', { dateStyle: 'long' }).format(new Date(pedido.fecha_pedido + 'T12:00:00'))}</p></div>
       <div className="flex flex-wrap gap-2"><button className="subtle-button" onClick={() => void copy(pedido.codigo, 'Código copiado.')}><Clipboard size={16} /> Copiar código</button><button className="subtle-button" onClick={() => void copy(publicUrl, 'Enlace público copiado.')}><Check size={16} /> Copiar enlace</button><button className={['disponible_entrega', 'pagado', 'empaquetado'].includes(pedido.estado) ? 'primary-button px-4' : 'subtle-button px-4'} onClick={() => setDatosEntregaOpen(true)}><MapPin size={16} /> Datos de entrega</button>{pedido.clientes?.whatsapp && <a className="primary-button px-4" href={whatsappUrl(pedido.clientes.whatsapp, whatsappMessage)} target="_blank" rel="noreferrer" onClick={anotarAviso} title={pedido.aviso_disponible_at ? `Ya le avisaste ${haceCuanto(pedido.aviso_disponible_at)}` : undefined}><MessageCircle size={17} /> {pedido.estado === 'disponible_entrega' ? (pedido.aviso_disponible_at ? `Volver a avisar · avisado ${haceCuanto(pedido.aviso_disponible_at)}` : 'Avisar disponibilidad') : qualityMessageReady ? 'Avisar control de calidad' : 'WhatsApp'}</a>}{pedido.estado === 'entregado' && <button className="subtle-button px-4" onClick={() => setHistoriaOpen(true)}><Share2 size={16} /> Compartir en historia</button>}{pedido.estado !== 'cancelado' && <button className="subtle-button px-4" onClick={() => setHistoriaOrdenOpen(true)}><Share2 size={16} /> Historia de la orden</button>}{esAdmin && pedido.estado !== 'cancelado' && pedido.estado !== 'entregado' && <button className="subtle-button px-4 text-red-300 hover:text-red-200" onClick={() => setCancelOpen(true)}><Ban size={16} /> Cancelar</button>}</div>
     </div>
     {pedido.estado === 'cancelado' && <ReaparicionPanel pedido={pedido} whatsapp={pedido.clientes?.whatsapp} stockSaving={stockSaving} onStock={() => void pasarAStock()} />}
@@ -358,21 +369,22 @@ export function PedidoDetailPage() {
     <div className="mt-7 grid gap-5 xl:grid-cols-[1.5fr_.75fr]">
       <div className="min-w-0 space-y-5">
         <section className="form-section"><div><h2 className="flex items-center gap-2 font-semibold"><CheckCircle2 size={18} className="text-accent" /> Actualizar etapa</h2><p className="mt-2 text-xs leading-5 text-muted">Toca una etapa para seleccionarla y confirma el cambio. Las etapas de transporte también pueden avanzar desde Logística.</p></div>
-          <EtapaTracker actual={pedido.estado} seleccionado={estadoSeleccionado} onSelect={setEstadoSeleccionado} />
+          <EtapaTracker actual={pedido.estado} seleccionado={estadoSeleccionado} onSelect={setEstadoSeleccionado} original={pedido.es_original} />
           {estadoSeleccionado !== pedido.estado && estadoSeleccionado !== 'pagado' && estadoSeleccionado !== 'entregado' && estadoSeleccionado !== 'en_preparacion' && <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="form-field"><span>Nota para el cliente (opcional)</span><input value={notaEtapa} maxLength={300} onChange={(e) => setNotaEtapa(e.target.value)} placeholder="La ve en Mi cuenta" /></label>
             <label className="form-field"><span>Nota interna (opcional)</span><input value={notaInternaEtapa} maxLength={500} onChange={(e) => setNotaInternaEtapa(e.target.value)} placeholder="Solo la ve el equipo" /></label>
           </div>}
           <div className="mt-5 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-muted">{estadoSeleccionado === pedido.estado ? 'Selecciona una etapa diferente para actualizar.' : <>Cambiarás de <strong className="text-white">{estadoLabel(pedido.estado)}</strong> a <strong className="text-accent">{estadoLabel(estadoSeleccionado)}</strong>.</>}</p>
+            <p className="text-xs text-muted">{estadoSeleccionado === pedido.estado ? 'Selecciona una etapa diferente para actualizar.' : <>Cambiarás de <strong className="text-white">{estadoLabelPedido(pedido.estado, pedido.es_original)}</strong> a <strong className="text-accent">{estadoLabelPedido(estadoSeleccionado, pedido.es_original)}</strong>.</>}</p>
             <button className="primary-button px-5" onClick={() => void updateStatus()} disabled={savingStatus || estadoSeleccionado === pedido.estado}>{savingStatus ? 'Guardando…' : estadoSeleccionado === 'pagado' ? 'Registrar pago' : estadoSeleccionado === 'entregado' ? 'Confirmar entrega' : 'Confirmar etapa'}</button>
           </div>
         </section>
+        <CompraOriginalCard key={`${pedido.id}-${pedido.updated_at}`} pedido={pedido} onSaved={(updated) => { setPedido((current) => current ? { ...current, ...updated } : updated); if (updated.es_original && estadoSeleccionado === 'control_calidad') setEstadoSeleccionado(updated.estado) }} />
         <section className="form-section"><div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Package size={18} className="text-accent" /> Productos{seguimientoPorProducto && <span className="text-xs font-normal text-muted">({productosSeguibles.length})</span>}</h2>{esAdmin && <button className="table-action" aria-label="Editar pedido" onClick={() => setEditOpen(true)}><Pencil size={16} /></button>}</div>
           {seguimientoPorProducto && <ItemsProgreso items={productosSeguibles} />}
-          <div className="mt-4 divide-y divide-line">{pedido.pedido_items?.filter((item) => !esLineaEnvio(item)).map((item, index) => <div className="flex flex-wrap items-start gap-3 py-4" key={`${item.producto}-${index}`}><ProductoThumb imagen={item.imagen} cantidad={item.cantidad} alt={item.producto} /><div className="min-w-0 flex-1"><strong className="block text-sm">{item.producto}</strong>{item.marca && <span className="mt-0.5 block text-xs text-muted">{item.marca}</span>}<DetalleProducto talla={item.talla} color={item.color} esLinea={esLineaEnvio(item)} />{item.codigo_producto && <span className="mt-1.5 block font-mono text-[11px] text-accent">Cód. {item.codigo_producto}</span>}</div><strong className="text-sm">${(item.cantidad * item.precio_unitario).toFixed(2)}</strong>{esAdmin && item.id && seguimientoPorProducto && !esLineaEnvio(item) && <select value={item.estado_item ?? 'pendiente'} onChange={(e) => void cambiarEstadoItem(item.id!, e.target.value as EstadoItem)} className="w-full shrink-0 rounded-lg border border-line bg-white/[0.02] px-2 py-1.5 text-xs sm:w-auto">{ESTADOS_ITEM.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}</div>)}</div>
+          <div className="mt-4 divide-y divide-line">{pedido.pedido_items?.filter((item) => !esLineaEnvio(item)).map((item, index) => <div className="flex flex-wrap items-start gap-3 py-4" key={`${item.producto}-${index}`}><ProductoThumb key={item.imagen ?? ''} imagen={item.imagen} cantidad={item.cantidad} alt={item.producto} /><div className="min-w-0 flex-1"><strong className="block text-sm">{item.producto}</strong>{item.marca && <span className="mt-0.5 block text-xs text-muted">{item.marca}</span>}<DetalleProducto talla={item.talla} color={item.color} esLinea={esLineaEnvio(item)} />{item.codigo_producto && <span className="mt-1.5 block font-mono text-[11px] text-accent">Cód. {item.codigo_producto}</span>}{esAdmin && pedido.es_original && item.id && <div className="mt-2"><FotoProductoOriginal itemId={item.id} imagen={item.imagen} onSubida={(url) => setPedido((current) => current ? { ...current, pedido_items: (current.pedido_items ?? []).map((i) => i.id === item.id ? { ...i, imagen: url } : i) } : current)} /></div>}</div><strong className="text-sm">${(item.cantidad * item.precio_unitario).toFixed(2)}</strong>{esAdmin && item.id && seguimientoPorProducto && !esLineaEnvio(item) && <select value={item.estado_item ?? 'pendiente'} onChange={(e) => void cambiarEstadoItem(item.id!, e.target.value as EstadoItem)} className="w-full shrink-0 rounded-lg border border-line bg-white/[0.02] px-2 py-1.5 text-xs sm:w-auto">{ESTADOS_ITEM.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}</div>)}</div>
           {(pedido.pedido_items ?? []).some((item) => esLineaEnvio(item)) && <div className="mt-2 rounded-xl border border-line bg-white/[0.02] px-3 py-2"><span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Cargos del pedido</span>{(pedido.pedido_items ?? []).filter((item) => esLineaEnvio(item)).map((item, index) => <div key={`cargo-${index}`} className="flex items-center justify-between gap-3 py-1.5 text-sm"><span className="flex min-w-0 items-center gap-2 text-white/85"><Truck size={15} className="shrink-0 text-accent" /><span className="truncate">{item.producto}{item.talla && !esLineaEnvioRapido(item) ? ` · ${item.talla}` : ''}</span></span><strong>${(item.cantidad * item.precio_unitario).toFixed(2)}</strong></div>)}</div>}</section>
-        <PedidoArchivos pedidoId={pedido.id} codigo={pedido.codigo} estadoPedido={pedido.estado} items={pedido.pedido_items ?? []} qcGeneralEnviadoAt={pedido.qc_general_enviado_at} onQualityReady={setQualityPhotosReady} onEstadoAvanzado={(updated) => setPedido((current) => current ? { ...current, ...updated } : updated)} />
+        <PedidoArchivos key={pedido.es_original ? 'original' : 'normal'} original={Boolean(pedido.es_original)} pedidoId={pedido.id} codigo={pedido.codigo} estadoPedido={pedido.estado} items={pedido.pedido_items ?? []} qcGeneralEnviadoAt={pedido.qc_general_enviado_at} onQualityReady={setQualityPhotosReady} onEstadoAvanzado={(updated) => setPedido((current) => current ? { ...current, ...updated } : updated)} />
         <PedidoLogistica pedidoId={pedido.id} />
         <section className="form-section"><h2 className="flex items-center gap-2 font-semibold"><CalendarDays size={18} className="text-accent" /> Fechas</h2><div className="mt-5 grid gap-4 sm:grid-cols-3"><Info label="Pedido" value={pedido.fecha_pedido} /><Info label="Llegada estimada" value={pedido.fecha_estimada ?? 'Sin definir'} /><Info label="Actualización" value={new Intl.DateTimeFormat('es-NI').format(new Date(pedido.updated_at))} /></div></section>
       </div>
@@ -393,7 +405,7 @@ export function PedidoDetailPage() {
     <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title={cobrarDestino === 'pagado' ? 'Registrar pago del cliente' : 'Confirmar entrega y pago'}><div className="space-y-4"><p className="text-sm leading-6 text-muted">{cobrarDestino === 'pagado' ? 'Registra lo que pagó el cliente. Al confirmar, el cargo por bodega deja de subir. La entrega física la marcas después.' : 'El saldo pendiente aparece automáticamente. Si recibiste más por delivery, escribe el total recibido; la diferencia se añadirá a la venta.'}</p>
       {cargoBodega?.activo && <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-red-400/25 bg-red-400/[0.05] p-3"><input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-accent" checked={cobrarBodega} onChange={(e) => { const on = e.target.checked; setCobrarBodega(on); fijarCobroUsd(Math.max(0, Number(pedido.saldo) + (on ? cargoBodega.cargo : 0))) }} /><span className="flex flex-col"><span className="text-sm font-medium text-red-100">Cobrar cargo por bodega · US$ {cargoBodega.cargo.toFixed(2)}</span><span className="text-[11px] text-red-100/70">{cargoBodega.diasCobrados} {cargoBodega.diasCobrados === 1 ? 'día' : 'días'} × US$ {CARGO_BODEGA_DIARIO} (≈ C$ {cordobasBodega}). Se agrega como línea a la factura.</span></span></label>}
       <label className="form-field"><span>Método de pago</span><input value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} /></label><IngresoEnCuenta tipoCambio={tipoCambio} value={ingresoCobro} onChange={setIngresoCobro} label="Monto recibido" /><ComprobanteUploader value={comprobante} onChange={setComprobante} requerido={paymentAmount > 0} />{(() => { const cargoAplicado = cobrarBodega ? cargoBodega?.cargo ?? 0 : 0; const extra = paymentAmount - Number(pedido.saldo) - cargoAplicado; return extra > 0.5 ? <div className="rounded-xl border border-accent/20 bg-accent/[.05] p-3 text-xs text-accent">Incluye USD {extra.toFixed(2)} adicionales por delivery.</div> : null })()}<div className="flex justify-end gap-2"><button className="subtle-button" onClick={() => setPaymentOpen(false)}>Cancelar</button><button className="primary-button px-5" disabled={savingStatus || (paymentAmount > 0 && !comprobante)} onClick={() => void confirmarCobro()}>{savingStatus ? 'Guardando…' : cobrarDestino === 'pagado' ? 'Registrar pago' : 'Confirmar entrega'}</button></div></div></Modal>
-    <Modal open={envioOpen} onClose={() => setEnvioOpen(false)} title="Agregar envío / delivery"><div className="space-y-4"><p className="text-sm leading-6 text-muted">Calcula el envío con la agencia y escríbelo aquí. Se suma al total del pedido y sale como una línea en la factura, así le das al cliente el total ya con envío. Déjalo en 0 para quitarlo.</p><label className="form-field"><span>Costo del envío (USD)</span><input type="number" min="0" step=".01" value={envioMonto} onChange={(e) => setEnvioMonto(e.target.value)} placeholder="Ej: 4.00" autoFocus /></label><label className="form-field"><span>Detalle (opcional)</span><input value={envioNota} onChange={(e) => setEnvioNota(e.target.value)} placeholder="Ej: Cargotrans a Estelí / delivery zona 5" /></label>{Number(envioMonto) > 0 && <div className="rounded-xl border border-accent/20 bg-accent/[.05] p-3 text-xs text-accent">Nuevo saldo del cliente: USD {(Number(pedido.saldo) + (Number(envioMonto) || 0) - (Number(pedido.pedido_items?.find((it) => it.producto === 'Envío / delivery')?.precio_unitario) || 0)).toFixed(2)}</div>}<div className="flex justify-end gap-2"><button className="subtle-button" onClick={() => setEnvioOpen(false)}>Cancelar</button><button className="primary-button px-5" disabled={savingStatus} onClick={() => void guardarEnvio()}>{savingStatus ? 'Guardando…' : 'Guardar envío'}</button></div></div></Modal>
+    <Modal open={envioOpen} onClose={() => setEnvioOpen(false)} title="Agregar envío / delivery"><div className="space-y-4"><p className="text-sm leading-6 text-muted">Calcula el envío con la agencia y escríbelo aquí. Se suma al total del pedido y sale como una línea en la factura, así le das al cliente el total ya con envío. Déjalo en 0 para quitarlo.</p>{pedido.clientes && (pedido.clientes.departamento || pedido.clientes.ciudad) && !esManagua(pedido.clientes.departamento, pedido.clientes.ciudad) && <SelectorEnvioDepartamento ciudad={pedido.clientes.ciudad} departamento={pedido.clientes.departamento} tipoCambio={tipoCambio} conMonto={false} valor={eleccionEnvio ?? envioSugerido(pedido.clientes.ciudad, pedido.clientes.departamento)} onChange={(v) => { setEleccionEnvio(v); const c = costoEleccion(v, (pedido.clientes?.ciudad || pedido.clientes?.departamento || '').trim(), tipoCambio); setEnvioMonto(c ? String(c.usd) : v.metodo === 'ninguno' ? '0' : ''); setEnvioNota(c ? c.detalle.slice(0, 120) : '') }} />}<label className="form-field"><span>Costo del envío (USD)</span><input type="number" min="0" step=".01" value={envioMonto} onChange={(e) => setEnvioMonto(e.target.value)} placeholder="Ej: 4.00" autoFocus /></label><label className="form-field"><span>Detalle (opcional)</span><input value={envioNota} onChange={(e) => setEnvioNota(e.target.value)} placeholder="Ej: Cargotrans a Estelí / delivery zona 5" /></label>{Number(envioMonto) > 0 && <div className="rounded-xl border border-accent/20 bg-accent/[.05] p-3 text-xs text-accent">Nuevo saldo del cliente: USD {(Number(pedido.saldo) + (Number(envioMonto) || 0) - (Number(pedido.pedido_items?.find((it) => it.producto === 'Envío / delivery')?.precio_unitario) || 0)).toFixed(2)}</div>}<div className="flex justify-end gap-2"><button className="subtle-button" onClick={() => setEnvioOpen(false)}>Cancelar</button><button className="primary-button px-5" disabled={savingStatus} onClick={() => void guardarEnvio()}>{savingStatus ? 'Guardando…' : 'Guardar envío'}</button></div></div></Modal>
     <Modal open={preguntaPagoOpen} onClose={() => setPreguntaPagoOpen(false)} title="¿El cliente ya pagó el saldo?" description={`Saldo pendiente: US$ ${Number(pedido.saldo || 0).toFixed(2)}. Según lo que elijas, le llega el correo con la factura que corresponde.`}>
       <div className="grid gap-3">
         <button className="rounded-2xl border border-accent/40 bg-accent/[.06] p-4 text-left transition hover:bg-accent/[.12]" onClick={() => { setPreguntaPagoOpen(false); iniciarCobro('pagado') }}>
@@ -583,11 +595,12 @@ function ReaparicionPanel({ pedido, whatsapp, stockSaving, onStock }: { pedido: 
     </div>
   </div>
 }
-function EtapaTracker({ actual, seleccionado, onSelect }: { actual: EstadoPedido; seleccionado: EstadoPedido; onSelect: (estado: EstadoPedido) => void }) {
+function EtapaTracker({ actual, seleccionado, onSelect, original }: { actual: EstadoPedido; seleccionado: EstadoPedido; onSelect: (estado: EstadoPedido) => void; original?: boolean | null }) {
   // "Pagado" ya NO es un paso de la barra: el pago se registra al ENTREGAR. Un pedido que
-  // esté en 'pagado' (de antes) se ubica en "Disponible para entrega".
-  const pasos = ESTADOS_PEDIDO.filter((step) => step.value !== 'pagado')
-  const baseVisible = (estado: EstadoPedido) => { const base = etapaBase(estado); return base === 'pagado' ? 'disponible_entrega' : base }
+  // esté en 'pagado' (de antes) se ubica en "Disponible para entrega". Un pedido ORIGINAL no
+  // tiene "Control de calidad" (si quedó ahí, se ubica en la compra en tienda).
+  const pasos = estadosDelPedido(original).filter((step) => step.value !== 'pagado')
+  const baseVisible = (estado: EstadoPedido) => { const base = etapaBase(estado); return base === 'pagado' ? 'disponible_entrega' : original && base === 'control_calidad' ? 'en_preparacion' : base }
   const actualIndex = Math.max(0, pasos.findIndex((step) => step.value === baseVisible(actual)))
   return <div className="mt-5 flex gap-1 overflow-x-auto pb-2">
     {pasos.map((step, index) => {
@@ -600,6 +613,50 @@ function EtapaTracker({ actual, seleccionado, onSelect }: { actual: EstadoPedido
       </button>
     })}
   </div>
+}
+// Producto ORIGINAL comprado en una tienda en línea: sin control de calidad. Aquí se marca el
+// pedido como original y se guardan la tienda, el nº de pedido que dio la tienda y su rastreo;
+// el cliente los ve en su seguimiento (tienda y Mi cuenta). Se monta con `key` del pedido, así
+// el formulario arranca con los datos guardados cada vez que el pedido cambia.
+function CompraOriginalCard({ pedido, onSaved }: { pedido: Pedido; onSaved: (pedido: Pedido) => void }) {
+  const [form, setForm] = useState({ tienda: pedido.tienda_original ?? '', pedido: pedido.pedido_tienda ?? '', rastreo: pedido.rastreo_tienda ?? '', url: pedido.url_rastreo_tienda ?? '' })
+  const [saving, setSaving] = useState(false)
+  const guardar = async (esOriginal: boolean) => {
+    const url = form.url.trim()
+    if (esOriginal && url && !/^https:\/\//i.test(url)) { toast.error('El link de rastreo tiene que empezar con https://'); return }
+    const datos: DatosOriginal = { es_original: esOriginal, tienda_original: form.tienda, pedido_tienda: form.pedido, rastreo_tienda: form.rastreo, url_rastreo_tienda: form.url }
+    setSaving(true)
+    try {
+      const updated = isSupabaseConfigured ? await guardarOriginalPedido(pedido, datos) : { ...pedido, ...limpiarDatosOriginal(datos), estado: esOriginal && pedido.estado === 'control_calidad' ? 'en_preparacion' as EstadoPedido : pedido.estado }
+      onSaved(updated)
+      toast.success(!esOriginal ? 'El pedido ya no está marcado como original.' : pedido.es_original ? 'Datos de la compra guardados. El cliente ya los ve en su seguimiento.' : 'Pedido marcado como original: no pasa por control de calidad.')
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : ''
+      toast.error(/es_original|tienda_original|column/i.test(msg) ? 'Falta aplicar en Supabase la actualización de pedidos originales (202612110001_pedido_original.sql).' : 'No se pudo guardar.')
+    } finally { setSaving(false) }
+  }
+  if (!pedido.es_original) {
+    if (pedido.estado === 'cancelado' || pedido.estado === 'entregado') return null
+    return <section className="form-section flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div><h2 className="flex items-center gap-2 text-sm font-semibold"><BadgeCheck size={17} className="text-accent" /> ¿Es un producto original?</h2><p className="mt-1 text-xs leading-5 text-muted">Si lo compras en una tienda en línea (la tienda oficial, Amazon…), márcalo: no pasa por control de calidad y el cliente sigue la compra y el rastreo de la tienda.</p></div>
+      <button type="button" className="subtle-button shrink-0 px-4" disabled={saving} onClick={() => void guardar(true)}>{saving ? 'Guardando…' : 'Marcar como original'}</button>
+    </section>
+  }
+  const cambio = form.tienda !== (pedido.tienda_original ?? '') || form.pedido !== (pedido.pedido_tienda ?? '') || form.rastreo !== (pedido.rastreo_tienda ?? '') || form.url !== (pedido.url_rastreo_tienda ?? '')
+  const url = (pedido.url_rastreo_tienda ?? '').trim()
+  return <section className="form-section">
+    <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="flex items-center gap-2 font-semibold"><BadgeCheck size={18} className="text-accent" /> Compra en tienda oficial</h2><p className="mt-1 text-xs leading-5 text-muted">Producto original: sin control de calidad. La tienda, el número de pedido y el rastreo los ve el cliente en su seguimiento.</p></div>{/^https:\/\//i.test(url) && <a className="subtle-button px-3" href={url} target="_blank" rel="noopener noreferrer"><Truck size={15} /> Rastrear</a>}</div>
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="form-field"><span>Tienda</span><input value={form.tienda} maxLength={80} onChange={(e) => setForm({ ...form, tienda: e.target.value })} placeholder="Ej. Nike, Amazon" /></label>
+      <label className="form-field"><span>Nº de pedido de la tienda</span><input value={form.pedido} maxLength={80} onChange={(e) => setForm({ ...form, pedido: e.target.value })} placeholder="El que te dio la tienda al comprar" /></label>
+      <label className="form-field"><span>Nº de rastreo de la tienda</span><input value={form.rastreo} maxLength={80} onChange={(e) => setForm({ ...form, rastreo: e.target.value })} placeholder="Guía con la que la tienda lo envía" /></label>
+      <label className="form-field"><span>Link de rastreo (opcional)</span><input type="url" inputMode="url" value={form.url} maxLength={500} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://…" /></label>
+    </div>
+    <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+      <button type="button" className="text-left text-xs text-muted underline-offset-2 hover:text-white hover:underline" disabled={saving} onClick={() => void guardar(false)}>No es original (quitar la marca)</button>
+      <button type="button" className="primary-button px-5" disabled={saving || !cambio} onClick={() => void guardar(true)}>{saving ? 'Guardando…' : 'Guardar datos de la compra'}</button>
+    </div>
+  </section>
 }
 // Barra de progreso del seguimiento por producto: cuántos productos del pedido ya llegaron
 // (recibidos), se enviaron y se entregaron. Solo aparece en pedidos de varios productos.
@@ -645,6 +702,30 @@ function DetalleProducto({ talla, color, esLinea }: { talla?: string | null; col
     {talla && <span className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-white/[0.04] px-2.5 py-1"><span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Talla</span><span className="text-sm font-bold text-white">{talla}</span></span>}
     {color && <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent/45 bg-accent/[0.08] px-2.5 py-1"><span className="text-[10px] font-semibold uppercase tracking-wide text-accent">Color</span>{hex && <span className="size-3.5 shrink-0 rounded-full border border-white/40" style={{ backgroundColor: hex }} />}<span className="text-sm font-bold text-white">{color}</span></span>}
   </div>
+}
+// Foto del producto de un pedido ORIGINAL: no está en el catálogo, así que se sube aquí (bucket
+// público "catalogo", que la tienda deja mostrar) y es la que ve el cliente en su seguimiento.
+function FotoProductoOriginal({ itemId, imagen, onSubida }: { itemId: string; imagen?: string | null; onSubida: (url: string) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const tieneFoto = Boolean(imagen)
+  // Link de otra página (Nike, Amazon…): la web de seguimiento solo muestra fotos de Supabase o de
+  // hauslineshopni.es, así que esa foto no le sale al cliente hasta que se suba aquí.
+  const externa = /^https?:\/\//i.test(String(imagen ?? '')) && !/(\.supabase\.co|hauslineshopni\.es)\//i.test(String(imagen))
+  const [subiendo, setSubiendo] = useState(false)
+  const subir = async (file: File) => {
+    setSubiendo(true)
+    try {
+      const url = await subirImagenCatalogo('originales', itemId, file)
+      await actualizarImagenItem(itemId, url)
+      onSubida(url)
+      toast.success('Foto guardada. El cliente ya la ve en su seguimiento.')
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'No se pudo subir la foto.') } finally { setSubiendo(false) }
+  }
+  return <>
+    <button type="button" className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium transition hover:border-accent/50 disabled:opacity-60" disabled={subiendo} onClick={() => input.current?.click()}><ImageUp size={14} className="text-accent" /> {subiendo ? 'Subiendo…' : tieneFoto ? 'Cambiar foto' : 'Subir foto del producto'}</button>
+    {externa && !subiendo && <span className="mt-1.5 block text-[11px] leading-4 text-amber-300">Esta foto es un link de otra página y la web de seguimiento no la muestra. Súbela con «Cambiar foto».</span>}
+    <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void subir(file) }} />
+  </>
 }
 // Miniatura del producto. Si no hay imagen —o si la URL está rota/no carga (p. ej.
 // el producto aún no existe en el catálogo)— cae al cuadrito limpio "N×" en vez de

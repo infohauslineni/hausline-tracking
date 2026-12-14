@@ -16,8 +16,11 @@ const CATEGORIAS: { id: TipoArchivo; label: string; description: string }[] = [
   { id: 'empaque', label: 'Empaque para envío', description: 'Foto del paquete empacado · pasa el pedido a “Empaquetado, listo para envío” y avisa al cliente' },
 ]
 
-export function PedidoArchivos({ pedidoId, codigo, estadoPedido, items = [], qcGeneralEnviadoAt, onQualityReady, onEstadoAvanzado }: { pedidoId: string; codigo?: string; estadoPedido?: EstadoPedido; items?: PedidoItem[]; qcGeneralEnviadoAt?: string | null; onQualityReady?: (ready: boolean) => void; onEstadoAvanzado?: (pedido: Pedido) => void }) {
-  const [categoria, setCategoria] = useState<TipoArchivo>('control_calidad')
+// `original`: producto original comprado en una tienda en línea → no hay control de calidad, así
+// que esa categoría no se muestra (queda solo el empaque).
+export function PedidoArchivos({ pedidoId, codigo, estadoPedido, items = [], qcGeneralEnviadoAt, onQualityReady, onEstadoAvanzado, original = false }: { pedidoId: string; codigo?: string; estadoPedido?: EstadoPedido; items?: PedidoItem[]; qcGeneralEnviadoAt?: string | null; onQualityReady?: (ready: boolean) => void; onEstadoAvanzado?: (pedido: Pedido) => void; original?: boolean }) {
+  const categorias = original ? CATEGORIAS.filter((item) => item.id !== 'control_calidad') : CATEGORIAS
+  const [categoria, setCategoria] = useState<TipoArchivo>(categorias[0].id)
   const [archivos, setArchivos] = useState<ArchivoPedido[]>([])
   const [visibleCliente, setVisibleCliente] = useState(true)
   // En pedidos de varios productos, la foto de control de calidad se puede etiquetar al
@@ -170,7 +173,7 @@ export function PedidoArchivos({ pedidoId, codigo, estadoPedido, items = [], qcG
   }
 
   const actuales = archivos.filter((archivo) => archivo.tipo === categoria)
-  const detalle = CATEGORIAS.find((item) => item.id === categoria)!
+  const detalle = categorias.find((item) => item.id === categoria) ?? categorias[0]
   const itemsPorId = new Map(items.filter((item) => item.id).map((item) => [item.id, item] as const))
   // Botón "Enviar fotos de control de calidad" del producto seleccionado: aparece si hay un
   // producto elegido y ya tiene fotos de calidad subidas. Queda en gris si ya se enviaron.
@@ -252,8 +255,8 @@ export function PedidoArchivos({ pedidoId, codigo, estadoPedido, items = [], qcG
       {!isSupabaseConfigured && <span className="status-badge status-neutral mt-2 w-fit sm:mt-0">Vista previa local</span>}
     </div>
 
-    {CATEGORIAS.length > 1 && <div className="mt-5 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Categorías de imágenes">
-      {CATEGORIAS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={categoria === item.id} onClick={() => cambiarCategoria(item.id)} className={`shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition ${categoria === item.id ? 'border-accent bg-accent text-app' : 'border-line bg-white/[0.02] text-muted hover:text-white'}`}>
+    {categorias.length > 1 && <div className="mt-5 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Categorías de imágenes">
+      {categorias.map((item) => <button key={item.id} type="button" role="tab" aria-selected={categoria === item.id} onClick={() => cambiarCategoria(item.id)} className={`shrink-0 rounded-full border px-3 py-2 text-xs font-semibold transition ${categoria === item.id ? 'border-accent bg-accent text-app' : 'border-line bg-white/[0.02] text-muted hover:text-white'}`}>
         {item.label} <span className="ml-1 opacity-65">{archivos.filter((file) => file.tipo === item.id).length}</span>
       </button>)}
     </div>}

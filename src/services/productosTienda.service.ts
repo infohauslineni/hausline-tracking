@@ -1,5 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
-import { aJpeg, catalogo, SITIO_TIENDA } from './ventaLibre.service'
+import { aJpeg, catalogo, leerFilasCatalogo, SITIO_TIENDA } from './ventaLibre.service'
 
 // PRODUCTOS DE LA TIENDA (pantalla "Productos" del panel, reemplaza al admin.html viejo).
 // La tienda une DOS fuentes: el catálogo base de productos.js (código) y la tabla catalogo_web
@@ -95,18 +95,6 @@ type Fila = { id: string; codigo: string; activo: boolean; datos: DatosTienda | 
 let cache: ProductoTienda[] | null = null
 export const productosEnCache = () => cache
 export function actualizarCache(p: ProductoTienda | null, codigoViejo?: string) { if (!cache) return; const c = (codigoViejo ?? p?.codigo ?? '').toUpperCase(); cache = cache.filter((x) => x.codigo.toUpperCase() !== c); if (p) cache = [p, ...cache] }
-// La base entrega como mucho 1000 filas por pedido y el catálogo ya tiene más: se pide por páginas
-// (si no, los productos que caían fuera salían con datos viejos y al guardar no se tomaba el cambio).
-async function filasCatalogo(): Promise<{ data: Fila[]; error: { message: string } | null }> {
-  const todo: Fila[] = []
-  for (let desde = 0; ; desde += 1000) {
-    const { data, error } = await catalogo().from('catalogo_web').select('id, codigo, activo, datos, created_at').order('codigo').range(desde, desde + 999)
-    if (error) return { data: todo, error }
-    todo.push(...((data ?? []) as Fila[]))
-    if (!data || data.length < 1000) return { data: todo, error: null }
-  }
-}
-
 // Un producto leído en el momento desde la base (al abrir la ficha): así se ven las tallas en
 // Entrega inmediata que cambiaron solas (ventas, cancelaciones) aunque la lista sea de antes.
 export async function filaFresca(codigo: string): Promise<{ activo: boolean; datos: DatosTienda } | null> {
@@ -117,10 +105,10 @@ export async function filaFresca(codigo: string): Promise<{ activo: boolean; dat
 export async function listarProductosTienda(): Promise<ProductoTienda[]> {
   const [resBase, resFilas] = await Promise.all([
     fetch('/api/catalogo?base=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => []) as Promise<Base[]>,
-    filasCatalogo(),
+    leerFilasCatalogo<Fila>('id, codigo, activo, datos, created_at').then((data) => ({ data, error: null }), (error: Error) => ({ data: null, error })),
   ])
   lanzar(resFilas.error, 'No se pudo leer el catálogo')
-  const filas = resFilas.data
+  const filas = resFilas.data ?? []
   const porCodigo = new Map(filas.map((f) => [String(f.codigo).trim().toUpperCase(), f]))
   const base = Array.isArray(resBase) ? resBase : []
   // Todos los códigos que existen en la tienda, también los ocultos de la lista (eliminados de
@@ -176,6 +164,17 @@ export async function guardarCosto(d: DatosTienda, costo: number) {
     ? await supabase.from('productos').update({ precio_compra: valor }).eq('id', fila.id)
     : await supabase.from('productos').insert({ codigo, nombre: d.nombre || codigo, marca: d.marca || null, categoria: d.categoria || null, tallas: d.tallas ?? [], precio_venta: venta, precio_compra: valor, imagen: d.imagen || null, activo: true })
   if (error) throw new Error(`No se pudo guardar el costo: ${error.message}`)
+}
+
+// Precio de venta → tabla productos del tracking, en el momento (sin esperar la sincronización).
+// La base copia ese precio a las Compras libres que siguen a la venta (trigger
+// productos_precio_a_compras), así la tienda y Compras libres no quedan con precios distintos.
+export async function guardarPrecioTracking(d: DatosTienda) {
+  if (!supabase || d.cotizar) return
+  const venta = enOferta(d) ? Number(d.precioOferta) : Number(d.precio) || 0
+  if (!(venta > 0)) return
+  const { error } = await supabase.from('productos').update({ precio_venta: venta }).eq('codigo', d.codigo.trim().toUpperCase())
+  if (error) throw new Error(`No se pudo actualizar el precio en Compras libres: ${error.message}`)
 }
 
 // Anticipo fijo para apartar → tabla productos del panel (la base lo usa al crear el encargo).
@@ -301,13 +300,43 @@ export async function guardarProductoTienda(form: DatosTienda, fotos: FotoTienda
   return datos
 }
 
-// Activar / pasar a borrador / ocultar varios a la vez.
+// Un borrador que sale a la tienda por primera vez entra como "Nuevo" (fecha de hoy).
+const hoyISO = () => new Date().toISOString().slice(0, 10)
+// Sin precio (y sin "precio a consultar") no se puede publicar: saldría a $0 en la tienda.
+export const sinPrecio = (d: DatosTienda) => !d.cotizar && !(Number(d.precio) > 0)
+
+// Publicar / pasar a borrador / ocultar varios a la vez. Al publicar se saltan los que no tienen
+// precio; devuelve cuántos se cambiaron y cuántos se saltaron.
 export async function cambiarEstadoProductos(items: ProductoTienda[], estado: EstadoTienda) {
   if (vistaPrevia) throw new Error('Vista previa local: no se guarda nada.')
-  const filas = items.map((p) => ({ codigo: p.codigo.toUpperCase(), activo: estado === 'activo', datos: { ...p.datos, codigo: p.codigo.toUpperCase(), borrador: estado === 'borrador' } }))
-  if (!filas.length) return
-  const { error } = await catalogo().from('catalogo_web').upsert(filas, { onConflict: 'codigo' })
-  lanzar(error, 'No se pudo cambiar el estado')
+  const usar = estado === 'activo' ? items.filter((p) => !sinPrecio(p.datos)) : items
+  const filas = usar.map((p) => ({
+    codigo: p.codigo.toUpperCase(), activo: estado === 'activo',
+    datos: { ...p.datos, codigo: p.codigo.toUpperCase(), borrador: estado === 'borrador', ...(estado === 'activo' && p.datos.borrador === true ? { fecha: hoyISO() } : {}) },
+  }))
+  for (let i = 0; i < filas.length; i += 200) {
+    const { error } = await catalogo().from('catalogo_web').upsert(filas.slice(i, i + 200), { onConflict: 'codigo' })
+    lanzar(error, 'No se pudo cambiar el estado')
+  }
+  return { cambiados: filas.length, sinPrecio: items.length - usar.length }
+}
+
+// PRECIO EN GRUPO: el mismo precio (y, si se da, el mismo costo) a varios productos a la vez
+// (p. ej. todos los pares de un mismo estilo). No cambia el estado (borrador/activo/oculto).
+// Con publicar=true, además quedan publicados en la tienda (los borradores entran como "Nuevo").
+export async function ponerPrecioProductos(items: ProductoTienda[], precio: number, costo?: number | null, publicar = false) {
+  if (vistaPrevia) throw new Error('Vista previa local: no se guarda nada.')
+  const valor = Math.max(0, Math.round(precio * 100) / 100)
+  const filas = items.map((p) => ({
+    codigo: p.codigo.toUpperCase(), activo: publicar || estadoDe(p) === 'activo',
+    datos: { ...p.datos, codigo: p.codigo.toUpperCase(), precio: valor, cotizar: false, ...(publicar ? { borrador: false, ...(p.datos.borrador === true ? { fecha: hoyISO() } : {}) } : {}) },
+  }))
+  for (let i = 0; i < filas.length; i += 200) {
+    const { error } = await catalogo().from('catalogo_web').upsert(filas.slice(i, i + 200), { onConflict: 'codigo' })
+    lanzar(error, 'No se pudo poner el precio')
+  }
+  if (costo != null && costo > 0) for (const p of items) await guardarCosto({ ...p.datos, precio: valor }, costo)
+  return filas.map((f) => f.datos as DatosTienda)
 }
 
 // Elimina un producto. Si se cargó desde el panel, se borra su fila. Si es de fábrica (productos.js,
@@ -325,4 +354,49 @@ export async function borrarProductoTienda(p: ProductoTienda) {
   const codigo = p.codigo.toUpperCase()
   const { error } = await catalogo().from('catalogo_web').upsert({ codigo, activo: false, datos: { ...p.datos, codigo, borrador: false, eliminado: true } }, { onConflict: 'codigo' })
   lanzar(error, 'No se pudo eliminar')
+}
+
+// ── "LLEGA PRONTO" (Compras libres en camino) ─────────────────────────────────────────────────
+// La compra en camino se marca en la tienda sobre la fila del producto en catalogo_web
+// (sync_en_camino, proyecto del catálogo). Si el producto es de los ORIGINALES de la tienda
+// (productos.js) y nunca se editó en el panel, no tiene fila y la compra no sale ("sin fila en
+// el catálogo"). Acá se le crea la fila con TODOS sus datos (igual que al editarlo en Productos).
+// Devuelve por código: ok (ya tiene fila y se ve), creado, no_existe, borrador u oculto.
+export type EstadoEnTienda = 'ok' | 'creado' | 'no_existe' | 'borrador' | 'oculto'
+let baseCruda: Base[] | null = null
+async function catalogoBase(): Promise<Base[]> {
+  if (baseCruda) return baseCruda
+  const r = await fetch('/api/catalogo?base=1', { cache: 'no-store' })
+  const j = r.ok ? await r.json() : []
+  baseCruda = Array.isArray(j) ? j as Base[] : []
+  return baseCruda
+}
+export async function prepararLlegaPronto(codigos: string[]): Promise<Record<string, EstadoEnTienda>> {
+  if (vistaPrevia) return {}
+  const cods = [...new Set(codigos.map((c) => c.trim().toUpperCase()).filter(Boolean))]
+  const res: Record<string, EstadoEnTienda> = {}
+  if (!cods.length) return res
+  const { data, error } = await catalogo().from('catalogo_web').select('codigo, activo, datos').in('codigo', cods)
+  if (error) throw new Error(error.message)
+  const filas = new Map(((data ?? []) as Fila[]).map((f) => [String(f.codigo).trim().toUpperCase(), f]))
+  const base = await catalogoBase().catch(() => [] as Base[])
+  const nuevas: { codigo: string; activo: boolean; datos: DatosTienda }[] = []
+  for (const c of cods) {
+    const f = filas.get(c)
+    if (f) { res[c] = f.datos?.borrador === true ? 'borrador' : f.activo === false || f.datos?.eliminado === true ? 'oculto' : 'ok'; continue }
+    const p = base.find((b) => String(b.codigo).trim().toUpperCase() === c)
+    if (!p) { res[c] = 'no_existe'; continue }
+    nuevas.push({ codigo: String(p.codigo).trim(), activo: true, datos: { ...(p as unknown as DatosTienda), ...datosDeBase(p), codigo: String(p.codigo).trim(), borrador: false } })
+    res[c] = 'creado'
+  }
+  if (nuevas.length) {
+    const { error: e2 } = await catalogo().from('catalogo_web').upsert(nuevas, { onConflict: 'codigo' })
+    if (e2) throw new Error(e2.message)
+  }
+  return res
+}
+// Vuelve a mandar las compras a la tienda (el disparador corre al tocar mostrar_tienda).
+export async function republicarCompras(ids: string[]) {
+  if (!ids.length || !supabase) return
+  await supabase.from('inversiones').update({ mostrar_tienda: true }).in('id', ids).eq('estado', 'en_transito').eq('mostrar_tienda', true)
 }
