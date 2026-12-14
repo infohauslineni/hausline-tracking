@@ -13,7 +13,7 @@ export type EleccionEnvio = { metodo: MetodoEnvio; ruta: RutaCargotrans | null; 
 // hasta la casa del cliente. Encendido = los pedidos y cotizaciones nuevos salen sin cobrar envío
 // aparte (igual se puede elegir Cargotrans o Bus a mano si un caso lo necesita).
 // Se enciende junto con la subida de precios de la tienda.
-export const ENVIO_INCLUIDO: boolean = false
+export const ENVIO_INCLUIDO: boolean = true
 
 export const CARGOTRANS_MOTORIZADO_NIO = 100
 export const BUS_NIO = 160
