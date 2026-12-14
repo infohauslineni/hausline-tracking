@@ -7,25 +7,39 @@ const baseTienda = () => (process.env.CATALOGO_BASE_URL ?? 'https://hauslineshop
 const remitente = () => process.env.SMTP_FROM ?? `HAUSLINE <${process.env.SMTP_USER}>`
 const primerNombre = (nombre) => String(nombre ?? '').trim().split(/\s+/)[0] || ''
 
+const botonPago = (url) => (url ? { ctaTexto: 'Pagar y subir comprobante', ctaUrl: url } : {})
+
+// COMPROBANTE DEL SALDO: aviso al dueño cuando el cliente lo sube desde el correo.
+export async function enviarCorreoComprobanteSaldo({ to, codigo, nombre, saldo, direccion, pedidoId }) {
+  const panel = `${(process.env.APP_URL ?? process.env.VITE_PUBLIC_APP_URL ?? 'https://hausline-tracking.vercel.app').replace(/\/$/, '')}/pedidos/${pedidoId}`
+  const nota = `<strong>${esc(nombre || 'El cliente')}</strong> subió el comprobante del pedido <strong>${esc(codigo)}</strong> (saldo US$${Number(saldo).toFixed(2)}).`
+    + `${direccion ? `<br><br>Enviar a: ${esc(direccion)}` : ''}<br><br>Revise que el dinero haya entrado y registre el pago en el panel.`
+  await transporteSmtp().sendMail({
+    from: remitente(), to,
+    subject: `Comprobante recibido: ${codigo} · US$${Number(saldo).toFixed(2)}`,
+    html: plantillaCorreo({ nombre: null, codigo, estado: null, estadoLabel: 'Comprobante recibido', nota, urlSeguimiento: panel, esNuevo: false, factura: null, fotos: [], ctaTexto: 'Abrir el pedido', ctaUrl: panel, pedirResena: false }),
+  })
+}
+
 // (1) SALDO: pedido disponible hace 2 días sin pagar. Mañana empieza el cargo por bodega, así
 // que se le dice cuánto debe y a qué cuentas puede transferir.
-export async function enviarCorreoRecordatorioSaldo({ correo, nombre, codigo, saldo, cordobas, cuentas }) {
+export async function enviarCorreoRecordatorioSaldo({ correo, nombre, codigo, saldo, cordobas, cuentas, urlPago = null }) {
   const lista = (cuentas ?? []).slice(0, 4)
     .map((c) => `<br>• <strong>${esc(c.banco)}</strong> (${esc(c.moneda)}): ${esc(c.numero)}${c.titular ? ` · ${esc(c.titular)}` : ''}`).join('')
   const nota = `Su pedido <strong>${esc(codigo)}</strong> lleva 2 días disponible para entrega y tiene un saldo pendiente de <strong>US$${Number(saldo).toFixed(2)}</strong>`
     + `${cordobas ? ` (≈ C$ ${Number(cordobas).toLocaleString('es-NI')})` : ''}. <strong>A partir de mañana</strong> se suman US$5 por cada día en bodega, así que le recomendamos coordinar hoy su pago y entrega.`
-    + `${lista ? `<br><br>Puede transferir a:${lista}<br><br>Envíenos el comprobante por WhatsApp y coordinamos la entrega.` : ''}`
+    + `${lista ? `<br><br>Puede transferir a:${lista}<br><br>${urlPago ? 'Suba su comprobante con el botón de abajo: ahí mismo confirma la dirección donde se lo enviamos.' : 'Envíenos el comprobante por WhatsApp y coordinamos la entrega.'}` : ''}`
   await transporteSmtp().sendMail({
     from: remitente(), to: correo,
     subject: `${codigo}: su pedido le espera · saldo pendiente US$${Number(saldo).toFixed(2)}`,
-    html: plantillaCorreo({ nombre, codigo, estado: 'disponible_entrega', estadoLabel: 'Su pedido le espera', nota, urlSeguimiento: urlPedidoCuenta(codigo), esNuevo: false, factura: null, fotos: [], pedirResena: false }),
+    html: plantillaCorreo({ nombre, codigo, estado: 'disponible_entrega', estadoLabel: 'Su pedido le espera', nota, urlSeguimiento: urlPedidoCuenta(codigo), esNuevo: false, factura: null, fotos: [], ...botonPago(urlPago), pedirResena: false }),
   })
 }
 
 // (1b) SALDO + BODEGA, cada día desde el día 3 mientras siga disponible sin marcarse "Pagado":
 // el saldo del pedido más el cargo por bodega acumulado (US$5 por día después de los 2 de gracia)
 // = lo que debe pagar HOY, con las cuentas para transferir. Reemplaza al aviso de bodega viejo.
-export async function enviarCorreoSaldoBodega({ correo, nombre, codigo, dias, diasCobrados, cargo, saldo, total, cordobas, cuentas }) {
+export async function enviarCorreoSaldoBodega({ correo, nombre, codigo, dias, diasCobrados, cargo, saldo, total, cordobas, cuentas, urlPago = null }) {
   const usd = (n) => `US$${Number(n).toFixed(2)}`
   const lista = (cuentas ?? []).slice(0, 4)
     .map((c) => `<br>• <strong>${esc(c.banco)}</strong> (${esc(c.moneda)}): ${esc(c.numero)}${c.titular ? ` · ${esc(c.titular)}` : ''}`).join('')
@@ -34,11 +48,11 @@ export async function enviarCorreoSaldoBodega({ correo, nombre, codigo, dias, di
     + `<br>Cargo por bodega (${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}): <strong>${usd(cargo)}</strong>`
     + `<br><span style="font-size:16px">Total a pagar hoy: <strong>${usd(total)}</strong>${cordobas ? ` (≈ C$ ${Number(cordobas).toLocaleString('es-NI')})` : ''}</span>`
     + `<br><br>Mañana el total sube a <strong>${usd(total + 5)}</strong>. Coordine hoy su pago y entrega para que no siga subiendo.`
-    + `${lista ? `<br><br>Puede transferir a:${lista}<br><br>Envíenos el comprobante por WhatsApp y coordinamos la entrega.` : ''}`
+    + `${lista ? `<br><br>Puede transferir a:${lista}<br><br>${urlPago ? 'Suba su comprobante con el botón de abajo: ahí mismo confirma la dirección donde se lo enviamos.' : 'Envíenos el comprobante por WhatsApp y coordinamos la entrega.'}` : ''}`
   await transporteSmtp().sendMail({
     from: remitente(), to: correo,
     subject: `${codigo}: total a pagar hoy ${usd(total)} (incluye ${usd(cargo)} de bodega)`,
-    html: plantillaCorreo({ nombre, codigo, estado: 'disponible_entrega', estadoLabel: 'Saldo pendiente + bodega', nota, urlSeguimiento: urlPedidoCuenta(codigo), esNuevo: false, factura: null, fotos: [], pedirResena: false }),
+    html: plantillaCorreo({ nombre, codigo, estado: 'disponible_entrega', estadoLabel: 'Saldo pendiente + bodega', nota, urlSeguimiento: urlPedidoCuenta(codigo), esNuevo: false, factura: null, fotos: [], ...botonPago(urlPago), pedirResena: false }),
   })
 }
 

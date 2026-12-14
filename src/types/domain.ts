@@ -73,6 +73,8 @@ export type Pedido = {
   fecha_entrega?: string | null
   // Solicitud de envío hecha por el cliente desde su cuenta (panel del cliente).
   entrega_solicitada_at?: string | null
+  comprobante_saldo_url?: string | null
+  comprobante_saldo_at?: string | null
   entrega_direccion?: { nombre: string; direccion: string; referencia?: string | null; ciudad: string; departamento?: string | null; pais: string; codigo_postal?: string | null; lat?: number | null; lng?: number | null } | null
   entrega_costo?: number | null
   // Producto ORIGINAL comprado en una tienda en línea para el cliente: sin control de calidad.

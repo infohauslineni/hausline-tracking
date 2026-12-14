@@ -12,7 +12,7 @@
 // A los CLIENTES solo se les escribe de 9 a. m. a 8 p. m. (hora de Nicaragua).
 import { createClient } from '@supabase/supabase-js'
 import { ESTADO_LABEL } from './_correo.js'
-import { enviarCorreoAvisoTemporada, enviarCorreoBajaPrecio, enviarCorreoCarritoAbandonado, enviarCorreoAvisoGastosFijos, enviarCorreoNovedades, enviarCorreoRedes, enviarCorreoRecompra, enviarCorreoRecordatorioResena, enviarCorreoRecordatorioSaldo, enviarCorreoReporteDiario, enviarCorreoSaldoBodega } from './_correo-auto.js'
+import { enviarCorreoComprobanteSaldo, enviarCorreoAvisoTemporada, enviarCorreoBajaPrecio, enviarCorreoCarritoAbandonado, enviarCorreoAvisoGastosFijos, enviarCorreoNovedades, enviarCorreoRedes, enviarCorreoRecompra, enviarCorreoRecordatorioResena, enviarCorreoRecordatorioSaldo, enviarCorreoReporteDiario, enviarCorreoSaldoBodega } from './_correo-auto.js'
 import { cerrarEmail, reservarEmail } from './_email-eventos.js'
 import { hacerRespaldo } from './_respaldo.js'
 import { gastosFijosDeManana } from './_fondo.js'
@@ -63,6 +63,29 @@ function desde(historial, estado) {
   return t[0] ?? null
 }
 
+// ---------- Pago por enlace (/entrega/) ----------
+// Pedidos cuyo comprobante ya subió el cliente: no se le sigue cobrando por correo mientras se
+// revisa. Si la migración 202612130002 no está, queda vacío y todo sigue como antes.
+async function conComprobante(db) {
+  const { data, error } = await db.from('pedidos').select('id, codigo, saldo, comprobante_saldo_at, entrega_direccion, clientes(nombre)').not('comprobante_saldo_at', 'is', null).eq('estado', 'disponible_entrega').limit(200)
+  return error ? { listo: false, filas: [], codigos: new Set() } : { listo: true, filas: data ?? [], codigos: new Set((data ?? []).map((p) => p.codigo)) }
+}
+async function enlacePago(db, codigo) {
+  const { data: token } = await db.rpc('token_entrega_pedido', { p_codigo: codigo })
+  return token ? `${(process.env.CATALOGO_BASE_URL ?? 'https://hauslineshopni.es/').replace(/\/$/, '')}/entrega/?c=${encodeURIComponent(codigo)}&t=${token}` : null
+}
+// Aviso al dueño: un correo por comprobante recibido.
+async function avisoComprobantes(db) {
+  const to = (process.env.AVISO_ADMIN || process.env.SMTP_USER || '').trim()
+  let n = 0
+  for (const p of (await conComprobante(db)).filas) {
+    const dir = p.entrega_direccion ? [p.entrega_direccion.direccion, p.entrega_direccion.departamento].filter(Boolean).join(', ') : null
+    if (await unaVez(`comprobante:${p.codigo}:${Date.parse(p.comprobante_saldo_at)}`, 'comprobante_saldo', { codigo: p.codigo, destinatario: to }, () =>
+      enviarCorreoComprobanteSaldo({ to, codigo: p.codigo, nombre: uno(p.clientes)?.nombre, saldo: Number(p.saldo) || 0, direccion: dir, pedidoId: p.id }))) n++
+  }
+  return n
+}
+
 // ---------- 1. Recordatorio de saldo ----------
 async function recordatorioSaldo(db) {
   if (!horarioCliente()) return 0
@@ -75,7 +98,9 @@ async function recordatorioSaldo(db) {
   if (Number(cfg?.valor_json?.tipo_cambio) > 0) tc = Number(cfg.valor_json.tipo_cambio)
   let cuentas = null
   let n = 0
+  const pagos = await conComprobante(db)
   for (const p of data ?? []) {
+    if (pagos.codigos.has(p.codigo)) continue
     // "Paga al recibir" (marca del panel): ya confirmó que paga al entregar, sin recordatorio.
     if (String(p.notas_internas ?? '').includes('[PAGA_AL_RECIBIR]')) continue
     const cli = uno(p.clientes)
@@ -85,8 +110,9 @@ async function recordatorioSaldo(db) {
     if (!correo || !inicio || Date.now() - inicio < 44 * HORA || Date.now() - inicio > 72 * HORA) continue
     if (!cuentas) { const { data: c } = await db.rpc('cuentas_pago_publicas'); cuentas = c?.cuentas ?? [] }
     const saldo = Number(p.saldo)
+    const urlPago = pagos.listo ? await enlacePago(db, p.codigo) : null
     if (await unaVez(`saldo:${p.codigo}`, 'recordatorio_saldo', { codigo: p.codigo, destinatario: correo }, () =>
-      enviarCorreoRecordatorioSaldo({ correo, nombre: cli?.nombre ?? null, codigo: p.codigo, saldo, cordobas: Math.ceil((saldo * tc) / 10) * 10, cuentas }))) n++
+      enviarCorreoRecordatorioSaldo({ correo, nombre: cli?.nombre ?? null, codigo: p.codigo, saldo, cordobas: Math.ceil((saldo * tc) / 10) * 10, cuentas, urlPago }))) n++
   }
   return n
 }
@@ -108,7 +134,9 @@ async function saldoBodega(db) {
   if (Number(cfg?.valor_json?.tipo_cambio) > 0) tc = Number(cfg.valor_json.tipo_cambio)
   let cuentas = null
   let n = 0
+  const pagos = await conComprobante(db)
   for (const p of data ?? []) {
+    if (pagos.codigos.has(p.codigo)) continue
     if (String(p.notas_internas ?? '').includes('[PAGA_AL_RECIBIR]')) continue
     const cli = uno(p.clientes)
     const correo = String(cli?.correo ?? '').trim()
@@ -121,8 +149,9 @@ async function saldoBodega(db) {
     const saldo = Math.max(0, Number(p.saldo) || 0)
     const cargo = diasCobrados * CARGO_BODEGA_DIARIO
     const total = Math.round((saldo + cargo) * 100) / 100
+    const urlPago = pagos.listo ? await enlacePago(db, p.codigo) : null
     if (await unaVez(`bodega:${p.codigo}:${dias}`, 'saldo_bodega', { codigo: p.codigo, destinatario: correo }, () =>
-      enviarCorreoSaldoBodega({ correo, nombre: cli?.nombre ?? null, codigo: p.codigo, dias, diasCobrados, cargo, saldo, total, cordobas: Math.ceil((total * tc) / 10) * 10, cuentas }))) {
+      enviarCorreoSaldoBodega({ correo, nombre: cli?.nombre ?? null, codigo: p.codigo, dias, diasCobrados, cargo, saldo, total, cordobas: Math.ceil((total * tc) / 10) * 10, cuentas, urlPago }))) {
       n++
       await db.from('pedidos').update({ bodega_aviso_at: new Date().toISOString() }).eq('id', p.id)
     }
@@ -569,6 +598,7 @@ export async function automatizaciones() {
   const paso = async (nombre, fn) => { try { res[nombre] = await fn(db) } catch (e) { res[nombre] = 'error'; console.error(`auto ${nombre}:`, e?.message) } }
   await paso('rebotes', rebotesGmail)
   // Reporte diario de las 7 a. m.: APAGADO a pedido del dueño (2026-10-29).
+  await paso('comprobantes', avisoComprobantes)
   await paso('saldo', recordatorioSaldo)
   await paso('saldo_bodega', saldoBodega)
   await paso('carritos', carritosAbandonados)

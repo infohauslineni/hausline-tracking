@@ -1022,12 +1022,12 @@ async function datosEntregaCorreo(codigo, factura) {
   const lugar = [d.direccion, d.departamento].filter(Boolean).join(', ')
   const filas = [
     lugar ? `📍 <strong>Entrega en:</strong> ${esc(lugar)}${d.referencia ? ` (${esc(d.referencia)})` : ''}` : '📍 <strong>Todavía no tenemos su dirección de entrega.</strong>',
-    envio === 0 ? '🚚 <strong>Envío:</strong> incluido en el precio, por Cargotrans hasta su casa' : envio != null ? `🚚 <strong>Envío:</strong> ${us(envio)} (${cs(envio)})` : '🚚 <strong>Envío:</strong> a cotizar',
+    envio === 0 ? '🚚 <strong>Envío:</strong> <strong style="color:#1E7A3C">gratis</strong>, por Cargotrans hasta su casa' : envio != null ? `🚚 <strong>Envío:</strong> ${us(envio)} (${cs(envio)})` : '🚚 <strong>Envío:</strong> a cotizar',
     envio === 0 && saldo <= 0.01 ? '💵 <strong>Pagado por completo</strong>, no tiene que pagar nada más.' : envio != null ? `💵 <strong>Total a pagar con envío:</strong> ${us(saldo + envio)} (${cs(saldo + envio)})` : null,
   ].filter(Boolean)
   return {
-    html: `<br><br>${filas.join('<br>')}<br><br>${lugar ? '¿Se lo enviamos a esta dirección? Confírmela (o corríjala) con el botón de abajo y coordinamos la entrega.' : 'Déjenos su dirección con el botón de abajo y le confirmamos el envío.'}`,
-    ctaTexto: lugar ? 'Confirmar dirección de entrega' : 'Dejar mi dirección de entrega',
+    html: `<br><br>${filas.join('<br>')}<br><br>${d.puede_pagar ? 'Con el botón de abajo confirma su dirección, ve las cuentas para transferir y sube su comprobante. No tiene que escribirnos.' : lugar ? '¿Se lo enviamos a esta dirección? Confírmela (o corríjala) con el botón de abajo y coordinamos la entrega.' : 'Déjenos su dirección con el botón de abajo y le confirmamos el envío.'}`,
+    ctaTexto: d.puede_pagar ? 'Pagar y confirmar mi dirección' : lugar ? 'Confirmar dirección de entrega' : 'Dejar mi dirección de entrega',
     ctaUrl: url,
   }
 }
