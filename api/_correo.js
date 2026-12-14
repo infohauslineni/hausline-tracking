@@ -91,6 +91,9 @@ export function montoUSDcorto(valor) {
   return n < 0 ? `−$${Math.abs(n).toFixed(2)}` : `$${n.toFixed(2)}`
 }
 
+// Datos de HAUSLINE que van en la factura (los mismos en src/services/factura.service.ts).
+export const EMISOR = ['9387 NW 13th Street', 'Miami, Florida 33172, USA', 'Tel. +505 7899 5116']
+
 // Tabla de factura dentro del correo (estilo recibo). Se muestra solo cuando llegan
 // los productos: en la creación del pedido (variante 'compra', con saldo) y al
 // entregarlo (variante 'pago', marcado como PAGADO).
@@ -156,6 +159,7 @@ export function bloqueFactura(factura) {
                 ${saldoFila}
                 ${factura.notaSaldo ? `<tr><td colspan="4" style="padding:12px 0 0;"><div style="background:#FFF6E5;border:1px solid #F1D9A6;border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.5;color:#7a4d00;font-weight:600;text-align:center;">${esc(factura.notaSaldo)}</div></td></tr>` : ''}
               </table>
+              <div class="rowline" style="margin-top:16px;padding-top:12px;border-top:1px solid #eef0f2;font-size:12px;line-height:1.6;color:#6b7280;text-align:center;"><strong>HAUSLINE</strong> · ${EMISOR.join(' · ')}</div>
             </td></tr>
           </table>`
 }

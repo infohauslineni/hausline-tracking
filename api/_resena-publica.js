@@ -61,6 +61,8 @@ export async function resenaPublica(response, body) {
   if ((count ?? 0) >= 5) return response.status(200).json({ ok: false, error: 'demasiadas' })
 
   const producto = productoDeResena(pedido, body.producto)
+  // Desde la ficha de un producto: el pedido tiene que incluir ESE producto.
+  if (body.exacto === true && producto !== String(body.producto ?? '').trim().toUpperCase()) return response.status(200).json({ ok: false, error: 'producto' })
   // Solo UNA reseña por producto del pedido.
   if (await yaEnviada(db, codigo, producto)) return response.status(200).json({ ok: false, error: 'ya_enviada' })
   const cli = Array.isArray(pedido.clientes) ? pedido.clientes[0] : pedido.clientes

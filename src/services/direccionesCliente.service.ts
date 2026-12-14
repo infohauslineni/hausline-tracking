@@ -93,6 +93,8 @@ export function costoEnvioPedido(
 ): CostoEnvioPedido | null {
   const linea = pedido.pedido_items?.find((it) => it.producto === 'Envío / delivery')
   if (linea) return { costo: Number(linea.precio_unitario) * Number(linea.cantidad || 1), incluido: true, fuente: 'pedido' }
+  // Envío en 0 = el precio del producto ya lo incluye (Cargotrans hasta su casa): no se cobra aparte.
+  if (pedido.entrega_costo != null && Number(pedido.entrega_costo) === 0) return { costo: 0, incluido: true, fuente: 'tienda' }
   const principal = direcciones.find((d) => d.predeterminada) ?? direcciones[0]
   const dir = principal ? costoDelivery(principal, tarifas) : null
   const tc = tipoCambio > 0 ? tipoCambio : 37

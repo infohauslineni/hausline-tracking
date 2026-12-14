@@ -1,6 +1,6 @@
 import PDFDocument from 'pdfkit'
 import sharp from 'sharp'
-import { absolutizarImagen } from './_correo.js'
+import { absolutizarImagen, EMISOR } from './_correo.js'
 import { nombreCorto } from './_nombre-corto.js'
 
 // Genera la factura/comprobante en PDF desde el servidor (sin navegador), para
@@ -100,7 +100,11 @@ export async function facturaPdfBuffer({ codigo, nombre, fecha, factura }) {
   // Datos del cliente
   let y = 150
   doc.fillColor(GRIS).font('Helvetica-Bold').fontSize(9).text('CLIENTE', M, y)
-  doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(16).text(nombre || 'Cliente', M, y + 14)
+  doc.fillColor(TEXTO).font('Helvetica-Bold').fontSize(16).text(nombre || 'Cliente', M, y + 14, { width: contentW - 210, height: 20, ellipsis: true, lineBreak: false })
+  // Dirección y teléfono de HAUSLINE, a la derecha
+  doc.fillColor(GRIS).font('Helvetica-Bold').fontSize(9).text('HAUSLINE', W - M - 200, y, { width: 200, align: 'right' })
+  doc.font('Helvetica').fontSize(9.5)
+  EMISOR.forEach((linea, i) => doc.text(linea, W - M - 200, y + 14 + i * 13, { width: 200, align: 'right' }))
   if (fecha) {
     const f = new Date(`${fecha}T12:00:00`)
     const fechaTxt = isNaN(f.getTime()) ? String(fecha) : new Intl.DateTimeFormat('es-NI', { dateStyle: 'long' }).format(f)

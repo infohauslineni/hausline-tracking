@@ -23,6 +23,9 @@ export type FacturaData = {
   metodoPago?: string | null
 }
 
+// Datos de HAUSLINE que van en la factura (los mismos en api/_correo.js → EMISOR).
+const EMISOR = ['9387 NW 13th Street', 'Miami, Florida 33172, USA', 'Tel. +505 7899 5116']
+
 const encoder = new TextEncoder()
 function bytes(value: string) { return encoder.encode(value) }
 function join(parts: Uint8Array[]) { const size = parts.reduce((sum, part) => sum + part.length, 0); const result = new Uint8Array(size); let offset = 0; for (const part of parts) { result.set(part, offset); offset += part.length } return result }
@@ -149,8 +152,12 @@ async function renderFactura(data: FacturaData, visibles: FacturaLinea[], fotos:
 
   // Datos del cliente
   context.fillStyle = '#6B655C'; context.font = '600 24px Jost, Arial'; context.fillText('CLIENTE', 100, 340)
-  context.fillStyle = '#171310'; context.font = '700 40px Jost, Arial'; context.fillText(truncar(context, data.cliente || 'Cliente', 980), 100, 392)
+  context.fillStyle = '#171310'; context.font = '700 40px Jost, Arial'; context.fillText(truncar(context, data.cliente || 'Cliente', 620), 100, 392)
   context.fillStyle = '#6B655C'; context.font = '500 26px Jost, Arial'; context.fillText(new Intl.DateTimeFormat('es-NI', { dateStyle: 'long' }).format(new Date(`${data.fecha}T12:00:00`)), 100, 438)
+
+  // Dirección y teléfono de HAUSLINE, a la derecha
+  context.textAlign = 'right'; context.fillStyle = '#6B655C'; context.font = '600 24px Jost, Arial'; context.fillText('HAUSLINE', 1140, 340)
+  context.font = '500 24px Jost, Arial'; EMISOR.forEach((linea, i) => context.fillText(linea, 1140, 376 + i * 33)); context.textAlign = 'left'
 
   context.strokeStyle = '#E7E3DC'; context.lineWidth = 3; context.beginPath(); context.moveTo(100, 480); context.lineTo(1140, 480); context.stroke()
 

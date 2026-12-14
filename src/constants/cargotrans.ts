@@ -9,6 +9,12 @@ export type MetodoEnvio = 'cargotrans' | 'bus' | 'ninguno'
 // monto: lo que escribió el dueño (US$); null = el estimado automático.
 export type EleccionEnvio = { metodo: MetodoEnvio; ruta: RutaCargotrans | null; monto: string | null }
 
+// ENVÍO INCLUIDO EN EL PRECIO: el precio de la tienda ya trae US$15 para el envío por Cargotrans
+// hasta la casa del cliente. Encendido = los pedidos y cotizaciones nuevos salen sin cobrar envío
+// aparte (igual se puede elegir Cargotrans o Bus a mano si un caso lo necesita).
+// Se enciende junto con la subida de precios de la tienda.
+export const ENVIO_INCLUIDO: boolean = false
+
 export const CARGOTRANS_MOTORIZADO_NIO = 100
 export const BUS_NIO = 160
 
@@ -86,7 +92,7 @@ export function costoEnvioDepartamento(metodo: MetodoEnvio, ruta: RutaCargotrans
 }
 
 // Lo que se propone para un cliente de departamento: Cargotrans con el costo de su dirección.
-export const envioSugerido = (ciudad?: string | null, departamento?: string | null): EleccionEnvio => ({ metodo: 'cargotrans', ruta: rutaCargotrans(ciudad, departamento), monto: null })
+export const envioSugerido = (ciudad?: string | null, departamento?: string | null): EleccionEnvio => ({ metodo: ENVIO_INCLUIDO ? 'ninguno' : 'cargotrans', ruta: rutaCargotrans(ciudad, departamento), monto: null })
 
 // Costo final de la elección: el monto escrito a mano manda; si no, el estimado.
 export function costoEleccion(e: EleccionEnvio, lugar: string, tipoCambio: number) {
