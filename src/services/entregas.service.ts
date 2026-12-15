@@ -21,7 +21,7 @@ type ClienteLugar = Pick<Cliente, 'direccion' | 'referencia' | 'ciudad' | 'depar
 export function lugaresEntrega(pedido: Pick<Pedido, 'entrega_direccion'>, cliente: Partial<ClienteLugar> | null, direcciones: DireccionCliente[]): LugarEntrega[] {
   const out: LugarEntrega[] = []
   const e = pedido.entrega_direccion
-  if (e) out.push({ titulo: 'Pidió el envío a esta dirección', lineas: [e.nombre, ...lineasDireccion({ direccion: e.direccion, referencia: e.referencia ?? null, ciudad: e.ciudad, departamento: e.departamento ?? null, pais: e.pais, codigo_postal: e.codigo_postal ?? null })], mapa: urlMapa({ lat: e.lat ?? null, lng: e.lng ?? null }), departamento: e.departamento ?? null, ciudad: e.ciudad, deFicha: false })
+  if (e) out.push({ titulo: /^retira en/i.test(String(e.direccion ?? '')) ? 'Retira en tienda · sin envío' : 'Pidió el envío a esta dirección', lineas: [e.nombre, ...lineasDireccion({ direccion: e.direccion, referencia: e.referencia ?? null, ciudad: e.ciudad, departamento: e.departamento ?? null, pais: e.pais, codigo_postal: e.codigo_postal ?? null })], mapa: urlMapa({ lat: e.lat ?? null, lng: e.lng ?? null }), departamento: e.departamento ?? null, ciudad: e.ciudad, deFicha: false })
   for (const d of direcciones) out.push({ titulo: `Guardada en Mi cuenta${d.predeterminada ? ' · principal' : ''}`, lineas: [d.nombre, ...lineasDireccion(d)], mapa: urlMapa(d), departamento: d.departamento, ciudad: d.ciudad, deFicha: false })
   if (cliente && (cliente.direccion || cliente.ciudad || cliente.departamento)) {
     const ciudad = [cliente.ciudad, cliente.departamento && sinAcento(cliente.departamento) !== sinAcento(cliente.ciudad) ? cliente.departamento : null].filter(Boolean).join(', ')

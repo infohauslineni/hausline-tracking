@@ -964,8 +964,8 @@ export default async function handler(request, response) {
   return procesarAvisoPedido(body, response)
 }
 
-// "Disponible para entrega" NO se avisa al instante: la tarea de cada 15 min lo manda cuando ya
-// pasó 1 HORA (así hay tiempo de corregir si se marcó por error, o de registrar el pago antes).
+// "Disponible para entrega": se avisa al instante desde el webhook. Esta tarea (cada 15 min) es el
+// RESPALDO: si el webhook falló, lo manda cuando ya pasó 1 hora (el candado evita duplicados).
 // El correo lleva la factura con el saldo real: PAGADA si ya no debe, o con el SALDO PENDIENTE.
 // Si en esa hora el pedido pasó a "Pagado", no se manda (ya le llegó el comprobante de pago).
 const recolector = () => ({ status: () => ({ json: (o) => o }) })
@@ -1020,6 +1020,20 @@ async function datosEntregaCorreo(codigo, factura) {
   // d.saldo ya viene SIN la línea de envío del pedido (si la hay), para no sumarla dos veces.
   const saldo = d.saldo != null ? Number(d.saldo) || 0 : factura?.variante === 'saldo' ? Number(factura.saldo) || 0 : 0
   const lugar = [d.direccion, d.departamento].filter(Boolean).join(', ')
+  // Retiro en tienda (lo marca el panel): sin envío ni dirección que confirmar.
+  if (/^retira en/i.test(String(d.direccion ?? ''))) {
+    const sitio = [String(d.direccion).replace(/^retira en /i, ''), d.departamento].filter(Boolean).join(', ')
+    const filasR = [
+      `📍 <strong>Retira en:</strong> ${esc(sitio)}`,
+      '🚚 <strong>Envío:</strong> <strong style="color:#1E7A3C">sin costo</strong> (lo retira en tienda)',
+      saldo <= 0.01 ? '💵 <strong>Pagado por completo</strong>, no tiene que pagar nada más.' : `💵 <strong>Total a pagar:</strong> ${us(saldo)} (${cs(saldo)})`,
+    ]
+    return {
+      html: `<br><br>${filasR.join('<br>')}<br><br>${d.puede_pagar ? 'Con el botón de abajo ve las cuentas para transferir y sube su comprobante. No tiene que escribirnos.' : 'Puede pasar a retirarlo en el horario de la tienda.'}`,
+      ctaTexto: d.puede_pagar ? 'Pagar y subir comprobante' : 'Ver mi pedido',
+      ctaUrl: url,
+    }
+  }
   const filas = [
     lugar ? `📍 <strong>Entrega en:</strong> ${esc(lugar)}${d.referencia ? ` (${esc(d.referencia)})` : ''}` : '📍 <strong>Todavía no tenemos su dirección de entrega.</strong>',
     envio === 0 ? '🚚 <strong>Envío:</strong> <strong style="color:#1E7A3C">gratis</strong>, hasta su casa' : envio != null ? `🚚 <strong>Envío:</strong> ${us(envio)} (${cs(envio)})` : '🚚 <strong>Envío:</strong> a cotizar',
@@ -1063,7 +1077,8 @@ async function procesarAvisoPedido(body, response) {
   // bodega (recibido_estados_unidos / transito_nicaragua) se muestran como "En tránsito
   // internacional", igual que transito_internacional → así manda UN solo correo de tránsito.
   if (!esNuevo && ESTADO_LABEL[estado] === ESTADO_LABEL[oldRecord.estado]) return response.status(200).json({ ok: true, skipped: 'misma etiqueta pública' })
-  if (!esNuevo && estado === 'disponible_entrega' && !body.programado) return response.status(200).json({ ok: true, skipped: 'programado: sale 1 hora después' })
+  // "Disponible para entrega" sale AL INSTANTE (desde 2026-12-15). La tarea de 15 min queda de respaldo:
+  // el candado de email_eventos evita que se mande dos veces.
 
   // El correo y el nombre del cliente vienen dentro del aviso (los agrega el trigger de Supabase),
   // así no hace falta la llave de servicio de Supabase en el servidor.

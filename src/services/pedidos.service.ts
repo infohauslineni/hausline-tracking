@@ -864,6 +864,22 @@ export const MARCA_VENTA_INMEDIATA = '[VENTA_INMEDIATA]'
 // del día 2, cargo por bodega) y la bodega no se cobra (ya confirmó la entrega).
 export const MARCA_PAGA_AL_RECIBIR = '[PAGA_AL_RECIBIR]'
 export const esPagaAlRecibir = (pedido: Pick<Pedido, 'notas_internas'> | null | undefined) => (pedido?.notas_internas ?? '').includes(MARCA_PAGA_AL_RECIBIR)
+// RETIRO EN TIENDA: el cliente pasa a recoger su pedido. Se guarda como la dirección de entrega
+// del pedido (así el correo, /entrega/ y la pantalla de Entregas lo muestran) y sin costo de envío.
+export const RETIRO_TIENDA = { direccion: 'Retira en Plaza Puntaldía, módulo #9', ciudad: 'Managua', departamento: 'Managua', pais: 'Nicaragua' }
+export const esRetiroTienda = (p: Pick<Pedido, 'entrega_direccion'> | null | undefined) => /^retira en/i.test(String(p?.entrega_direccion?.direccion ?? ''))
+export async function marcarRetiroTienda(id: string, activo: boolean, nombre: string) {
+  const client = requireSupabase()
+  // Quita el envío que se hubiera agregado como línea del pedido (retirar no lleva envío).
+  if (activo) await client.from('pedido_items').delete().eq('pedido_id', id).eq('producto', 'Envío / delivery')
+  const { error } = await client.from('pedidos').update(activo
+    ? { entrega_direccion: { nombre, ...RETIRO_TIENDA, referencia: null }, entrega_costo: 0 }
+    : { entrega_direccion: null }).eq('id', id)
+  if (error) throw error
+  invalidateComercial()
+  return obtenerPedido(id)
+}
+
 export async function marcarPagaAlRecibir(pedido: Pick<Pedido, 'id' | 'notas_internas'>, activo: boolean) {
   const client = requireSupabase()
   const limpio = (pedido.notas_internas ?? '').split(MARCA_PAGA_AL_RECIBIR).join('').trim()
