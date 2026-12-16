@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeftRight, Eye, Pencil, Plus, Trash2, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, Banknote, Eye, Pencil, Plus, Trash2, Wallet } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Modal } from '../ui/Modal'
@@ -12,11 +12,18 @@ import { MONEDA_SIMBOLO } from '../../utils/money'
 const formatSaldo = (monto: number, moneda: Moneda) =>
   `${MONEDA_SIMBOLO[moneda]} ${new Intl.NumberFormat('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(monto || 0))}`
 
+// Efectivo: se guarda como una cuenta más (banco = "Efectivo"), así suma al saldo total, se
+// puede elegir al registrar un cobro o un gasto y se transfiere a un banco cuando se deposita.
+// Nunca se muestra a los clientes (no tiene número de cuenta).
+const esEfectivo = (cuenta: Pick<CuentaBancaria, 'banco'>) => (cuenta.banco ?? '').trim().toLowerCase() === 'efectivo'
+const nombreEfectivo = (moneda: Moneda) => moneda === 'USD' ? 'Efectivo dólares' : 'Efectivo córdobas'
+
 // Degradado tipo app del banco. BAC usa su rojo característico; el resto (LAFISE, etc.)
 // va por moneda: dólares en verde→esmeralda, córdobas en azul→verde. Así se distinguen
 // de un vistazo.
 const gradiente = (cuenta: Pick<CuentaBancaria, 'banco' | 'moneda'>) => {
   const banco = (cuenta.banco ?? '').toUpperCase()
+  if (esEfectivo(cuenta)) return 'linear-gradient(135deg, #14532d 0%, #4d7c0f 55%, #ca8a04 100%)'
   if (banco.includes('BAC')) return 'linear-gradient(135deg, #7f1d1d 0%, #dc2626 55%, #f87171 100%)'
   return cuenta.moneda === 'USD'
     ? 'linear-gradient(135deg, #065f46 0%, #0ea5e9 55%, #34d399 100%)'
@@ -33,6 +40,7 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<CuentaBancaria | null>(null)
   const [creating, setCreating] = useState(false)
+  const [creandoEfectivo, setCreandoEfectivo] = useState(false)
   const [transferOpen, setTransferOpen] = useState(false)
   const [tipoCambio, setTipoCambio] = useState(37)
   const [minimos, setMinimos] = useState<MinimosCuentas>({})
@@ -63,6 +71,11 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
     } finally { setCambiando(null) }
   }
   const visibles = cuentas.filter((c) => c.mostrar_clientes)
+  const bancarias = cuentas.filter((c) => !esEfectivo(c))
+  // El efectivo va primero en las tarjetas (en los selectores sigue al final, por su orden).
+  const tarjetas = [...cuentas].sort((a, b) => Number(esEfectivo(b)) - Number(esEfectivo(a)))
+  // Moneda en la que todavía no hay efectivo anotado (para el botón "Efectivo").
+  const monedaSinEfectivo: Moneda | null = (['NIO', 'USD'] as Moneda[]).find((m) => !cuentas.some((c) => esEfectivo(c) && c.moneda === m)) ?? null
 
   const total = { USD: 0, NIO: 0 }
   for (const cuenta of cuentas) total[cuenta.moneda] += Number(cuenta.saldo || 0)
@@ -72,16 +85,17 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
       <p className="text-xs font-semibold uppercase tracking-wide text-muted">Mis cuentas</p>
       <div className="flex gap-2">
         {cuentas.length >= 2 && <button className="subtle-button px-3 py-1.5 text-xs" onClick={() => setTransferOpen(true)}><ArrowLeftRight size={14} /> Transferir</button>}
+        {!loading && monedaSinEfectivo && <button className="subtle-button px-3 py-1.5 text-xs" onClick={() => setCreandoEfectivo(true)}><Banknote size={14} /> Efectivo</button>}
         <button className="subtle-button px-3 py-1.5 text-xs" onClick={() => setCreating(true)}><Plus size={14} /> Agregar cuenta</button>
       </div>
     </div>
 
     {/* Vista previa: exactamente las cuentas que el cliente ve al pagar (checkout, pago del encargo y WhatsApp). */}
-    {cuentas.length > 0 && <div className="mt-3 rounded-2xl border border-line bg-white/[.02] p-3.5">
+    {bancarias.length > 0 && <div className="mt-3 rounded-2xl border border-line bg-white/[.02] p-3.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="grid size-7 place-items-center rounded-lg bg-emerald-400/15 text-emerald-300"><Eye size={15} /></span>
         <strong className="text-sm">Lo que ven los clientes al pagar</strong>
-        <span className="rounded-full bg-white/[.06] px-2 py-0.5 text-[11px] text-muted">{visibles.length} de {cuentas.length} cuentas</span>
+        <span className="rounded-full bg-white/[.06] px-2 py-0.5 text-[11px] text-muted">{visibles.length} de {bancarias.length} cuentas</span>
       </div>
       {visibles.length
         ? <div className="mt-3 flex flex-wrap gap-2">{visibles.map((c) => <span key={c.id} className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-400/[.07] py-1.5 pl-2 pr-3 text-xs">
@@ -93,14 +107,14 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
     </div>}
 
     <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {cuentas.map((cuenta) => (
+      {tarjetas.map((cuenta) => (
         <article key={cuenta.id} className={`relative overflow-hidden rounded-2xl p-4 text-white shadow-lg transition ${cuenta.mostrar_clientes ? 'ring-2 ring-emerald-300/80 ring-offset-2 ring-offset-[#0b0d0c]' : ''}`} style={{ background: gradiente(cuenta) }}>
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <span className="grid size-10 place-items-center rounded-xl bg-white/20 text-xl backdrop-blur">{cuenta.emoji || '🏦'}</span>
               <div className="min-w-0">
                 <strong className="block truncate text-sm leading-tight">{cuenta.nombre}</strong>
-                <span className="block truncate text-[11px] text-white/80">{cuenta.banco || cuenta.numero || '—'}</span>
+                <span className="block truncate text-[11px] text-white/80">{esEfectivo(cuenta) ? 'Efectivo en mano' : cuenta.banco || cuenta.numero || '—'}</span>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -109,7 +123,7 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
             </div>
           </div>
           {cuenta.proposito && cuenta.proposito !== 'ambos' && <span className="mt-2.5 inline-block rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide backdrop-blur">{cuenta.proposito === 'recibir' ? 'Solo recibir' : 'Solo comprar'}</span>}
-          <p className="mt-3 text-[11px] text-white/80">Saldo disponible</p>
+          <p className="mt-3 text-[11px] text-white/80">{esEfectivo(cuenta) ? 'Lo que andás en efectivo' : 'Saldo disponible'}</p>
           <strong className="block text-2xl font-bold tracking-tight">{formatSaldo(cuenta.saldo, cuenta.moneda)}</strong>
           {Number(minimos[cuenta.id] || 0) > 0 && (() => { const min = Number(minimos[cuenta.id]); const libre = Number(cuenta.saldo || 0) - min; return <span className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[10.5px] font-semibold ${libre < 0 ? 'bg-black/35 text-amber-200' : 'bg-black/20 text-white/85'}`}>{libre < 0 ? `⚠ Debajo del mínimo (${formatSaldo(min, cuenta.moneda)}): faltan ${formatSaldo(-libre, cuenta.moneda)}` : `Mínimo ${formatSaldo(min, cuenta.moneda)} · libre ${formatSaldo(libre, cuenta.moneda)}`}</span> })()}
           {cuenta.limite != null && Number(cuenta.limite) > 0 && (() => {
@@ -122,9 +136,18 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
               {cerca && <span className="mt-1 block text-[10px] font-semibold text-amber-200">⚠ Cerca del tope mensual de recepción</span>}
             </div>
           })()}
-          {cuenta.numero && <span className="mt-1 block font-mono text-[11px] text-white/70">{cuenta.numero}{cuenta.titular ? ` · ${cuenta.titular}` : ''}</span>}
+          {cuenta.numero && !esEfectivo(cuenta) && <span className="mt-1 block font-mono text-[11px] text-white/70">{cuenta.numero}{cuenta.titular ? ` · ${cuenta.titular}` : ''}</span>}
+          {/* Efectivo: en vez del interruptor, un botón para anotar cuánto hay ahora. */}
+          {esEfectivo(cuenta) && <button type="button" onClick={() => setEditing(cuenta)}
+            className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl bg-black/25 px-3 py-2 text-left transition hover:bg-black/35">
+            <span className="min-w-0">
+              <span className="block text-[12px] font-semibold">Actualizar cuánto tengo</span>
+              <span className="block text-[10.5px] text-white/75">Contalo y anotá el monto · no lo ven los clientes</span>
+            </span>
+            <Pencil size={15} className="shrink-0" />
+          </button>}
           {/* Interruptor "Mostrar a clientes": toda la franja es tocable. */}
-          <button type="button" role="switch" aria-checked={!!cuenta.mostrar_clientes} disabled={cambiando === cuenta.id} onClick={() => void alternarVisible(cuenta)}
+          {!esEfectivo(cuenta) && <button type="button" role="switch" aria-checked={!!cuenta.mostrar_clientes} disabled={cambiando === cuenta.id} onClick={() => void alternarVisible(cuenta)}
             className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl bg-black/25 px-3 py-2 text-left transition hover:bg-black/35 disabled:cursor-wait"
             title="Mostrar u ocultar esta cuenta en la tienda y en los mensajes al cliente">
             <span className="min-w-0">
@@ -134,7 +157,7 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
             <span className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 ${cuenta.mostrar_clientes ? 'bg-emerald-400' : 'bg-white/25'}`}>
               <span className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all duration-200 ${cuenta.mostrar_clientes ? 'left-[22px]' : 'left-0.5'}`} />
             </span>
-          </button>
+          </button>}
         </article>
       ))}
       {!loading && !cuentas.length && (
@@ -151,7 +174,7 @@ export function CuentasBancarias({ refreshKey = 0 }: { refreshKey?: number }) {
       </div>
     )}
 
-    <CuentaModal open={creating || !!editing} cuenta={editing} onClose={() => { setCreating(false); setEditing(null) }} onSaved={() => { setCreating(false); setEditing(null); void load(); void cargarCuentasPagoClientes() }} />
+    <CuentaModal open={creating || creandoEfectivo || !!editing} cuenta={editing} efectivo={creandoEfectivo || (!!editing && esEfectivo(editing))} monedaEfectivo={monedaSinEfectivo ?? 'NIO'} onClose={() => { setCreating(false); setCreandoEfectivo(false); setEditing(null) }} onSaved={() => { setCreating(false); setCreandoEfectivo(false); setEditing(null); void load(); void cargarCuentasPagoClientes() }} />
     <TransferModal open={transferOpen} cuentas={cuentas} tipoCambio={tipoCambio} onClose={() => setTransferOpen(false)} onSaved={() => { setTransferOpen(false); void load() }} />
   </section>
 }
@@ -207,19 +230,27 @@ function TransferModal({ open, cuentas, tipoCambio, onClose, onSaved }: { open: 
   function setOriginAndReset(value: string) { setEditadoDestino(false); setOrigenId(value); if (value === destinoId) setDestinoId('') }
 }
 
-function CuentaModal({ open, cuenta, onClose, onSaved }: { open: boolean; cuenta: CuentaBancaria | null; onClose: () => void; onSaved: () => void }) {
+function CuentaModal({ open, cuenta, efectivo = false, monedaEfectivo = 'NIO', onClose, onSaved }: { open: boolean; cuenta: CuentaBancaria | null; efectivo?: boolean; monedaEfectivo?: Moneda; onClose: () => void; onSaved: () => void }) {
   const [minimo, setMinimo] = useState('')
   useEffect(() => { if (open) { setMinimo(''); if (cuenta) void listarMinimos().then((m) => setMinimo(m[cuenta.id] ? String(m[cuenta.id]) : '')).catch(() => undefined) } }, [open, cuenta])
   const vacio = (): CuentaInput => ({ nombre: '', banco: '', numero: '', titular: '', moneda: 'NIO', emoji: '🏦', saldo: 0, orden: 0, proposito: 'ambos', limite: null })
   const [form, setForm] = useState<CuentaInput>(vacio())
   const [saving, setSaving] = useState(false)
-  useEffect(() => { if (open) setForm(cuenta ? { nombre: cuenta.nombre, banco: cuenta.banco ?? '', numero: cuenta.numero ?? '', titular: cuenta.titular ?? '', moneda: cuenta.moneda, emoji: cuenta.emoji || '🏦', saldo: Number(cuenta.saldo || 0), orden: cuenta.orden, proposito: cuenta.proposito ?? 'ambos', limite: cuenta.limite ?? null } : vacio()) }, [open, cuenta])
+  // Efectivo nuevo: va al final de los selectores (orden alto) para que los cobros por
+  // transferencia no caigan en efectivo por estar primero.
+  useEffect(() => { if (open) setForm(cuenta ? { nombre: cuenta.nombre, banco: cuenta.banco ?? '', numero: cuenta.numero ?? '', titular: cuenta.titular ?? '', moneda: cuenta.moneda, emoji: cuenta.emoji || '🏦', saldo: Number(cuenta.saldo || 0), orden: cuenta.orden, proposito: cuenta.proposito ?? 'ambos', limite: cuenta.limite ?? null } : efectivo ? { nombre: nombreEfectivo(monedaEfectivo), banco: 'Efectivo', numero: null, titular: null, moneda: monedaEfectivo, emoji: '💵', saldo: 0, orden: 999, proposito: 'ambos', limite: null } : vacio()) }, [open, cuenta, efectivo, monedaEfectivo])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!form.nombre.trim()) return toast.error('Ponle un nombre a la cuenta.')
     setSaving(true)
     try {
+      if (efectivo) {
+        await guardarCuenta({ ...form, nombre: form.nombre.trim(), banco: 'Efectivo', numero: null, titular: null, emoji: form.emoji || '💵', saldo: Number(form.saldo || 0), proposito: 'ambos', limite: null }, cuenta?.id)
+        toast.success('Efectivo actualizado.')
+        onSaved()
+        return
+      }
       const guardada = await guardarCuenta({ ...form, nombre: form.nombre.trim(), banco: form.banco?.trim() || null, numero: form.numero?.trim() || null, titular: form.titular?.trim() || null, saldo: Number(form.saldo || 0), limite: Number(form.limite) > 0 ? Number(form.limite) : null }, cuenta?.id)
       await guardarMinimo(guardada.id, minimo.trim() === '' ? null : Number(minimo))
       toast.success(cuenta ? 'Cuenta actualizada.' : 'Cuenta agregada.')
@@ -233,6 +264,19 @@ function CuentaModal({ open, cuenta, onClose, onSaved }: { open: boolean; cuenta
     try { await eliminarCuenta(cuenta.id); toast.success('Cuenta quitada.'); onSaved() }
     catch { toast.error('No se pudo quitar la cuenta.') }
   }
+
+  if (efectivo) return <Modal open={open} onClose={onClose} title={cuenta ? 'Mi efectivo' : 'Agregar efectivo'} description="Anotá cuánto dinero en efectivo tenés ahora. Se suma al saldo total de tus cuentas y lo podés elegir al registrar un cobro, un gasto o una transferencia.">
+    <form onSubmit={(event) => void submit(event)} className="form-grid">
+      {!cuenta && <label className="form-field"><span>Moneda</span><select value={form.moneda} onChange={(e) => { const moneda = e.target.value as Moneda; setForm({ ...form, moneda, nombre: form.nombre === nombreEfectivo(form.moneda) ? nombreEfectivo(moneda) : form.nombre }) }}><option value="NIO">Córdobas (C$)</option><option value="USD">Dólares (US$)</option></select></label>}
+      <label className="form-field"><span>¿Cuánto tenés en efectivo? ({MONEDA_SIMBOLO[form.moneda]})</span><input type="number" min="0" step=".01" inputMode="decimal" value={form.saldo || ''} onChange={(e) => setForm({ ...form, saldo: Number(e.target.value) })} placeholder="0.00" autoFocus /></label>
+      <label className="form-field col-span-full"><span>Nombre</span><input value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Efectivo córdobas" /></label>
+      <p className="col-span-full text-[11px] leading-4 text-muted">Si depositás el efectivo en el banco, usá <b className="text-white/80">Transferir</b> para pasarlo de Efectivo a la cuenta: así no se cuenta dos veces.</p>
+      <div className="col-span-full flex items-center justify-between gap-2 pt-1">
+        {cuenta ? <button type="button" className="inline-flex items-center gap-1.5 text-xs text-red-300 hover:text-red-200" onClick={() => void borrar()}><Trash2 size={14} /> Quitar</button> : <span />}
+        <div className="flex gap-2"><button type="button" className="subtle-button" onClick={onClose}>Cancelar</button><button className="primary-button px-5" disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</button></div>
+      </div>
+    </form>
+  </Modal>
 
   return <Modal open={open} onClose={onClose} title={cuenta ? 'Editar cuenta' : 'Agregar cuenta'} description={cuenta ? 'Corrige el saldo para cuadrarlo con lo que muestra el banco.' : 'La nueva cuenta aparecerá como tarjeta y podrás recibir pagos en ella.'}>
     <form onSubmit={(event) => void submit(event)} className="form-grid">
