@@ -43,7 +43,7 @@ export async function enviarCorreoSaldoBodega({ correo, nombre, codigo, dias, di
   const usd = (n) => `US$${Number(n).toFixed(2)}`
   const lista = (cuentas ?? []).slice(0, 4)
     .map((c) => `<br>• <strong>${esc(c.banco)}</strong> (${esc(c.moneda)}): ${esc(c.numero)}${c.titular ? ` · ${esc(c.titular)}` : ''}`).join('')
-  const nota = `Su pedido <strong>${esc(codigo)}</strong> lleva <strong>${dias} días</strong> disponible para entrega. Pasados los 2 días de gracia se cobran US$5 por cada día extra en bodega.`
+  const nota = (diasCobrados === 1 ? `<strong>Desde hoy empieza el cobro de bodega:</strong> terminaron sus 2 días sin costo y ahora se suman US$5 por cada día que el pedido siga en bodega.<br><br>` : '') + `Su pedido <strong>${esc(codigo)}</strong> lleva <strong>${dias} días</strong> disponible para entrega. Pasados los 2 días de gracia se cobran US$5 por cada día extra en bodega.`
     + `<br><br>Saldo del pedido: <strong>${usd(saldo)}</strong>`
     + `<br>Cargo por bodega (${diasCobrados} ${diasCobrados === 1 ? 'día' : 'días'}): <strong>${usd(cargo)}</strong>`
     + `<br><span style="font-size:16px">Total a pagar hoy: <strong>${usd(total)}</strong>${cordobas ? ` (≈ C$ ${Number(cordobas).toLocaleString('es-NI')})` : ''}</span>`
@@ -51,7 +51,7 @@ export async function enviarCorreoSaldoBodega({ correo, nombre, codigo, dias, di
     + `${lista ? `<br><br>Puede transferir a:${lista}<br><br>${urlPago ? 'Suba su comprobante con el botón de abajo: ahí mismo confirma la dirección donde se lo enviamos.' : 'Envíenos el comprobante por WhatsApp y coordinamos la entrega.'}` : ''}`
   await transporteSmtp().sendMail({
     from: remitente(), to: correo,
-    subject: `${codigo}: total a pagar hoy ${usd(total)} (incluye ${usd(cargo)} de bodega)`,
+    subject: diasCobrados === 1 ? `${codigo}: desde hoy se cobran US$5 diarios de bodega` : `${codigo}: total a pagar hoy ${usd(total)} (incluye ${usd(cargo)} de bodega)`,
     html: plantillaCorreo({ nombre, codigo, estado: 'disponible_entrega', estadoLabel: 'Saldo pendiente + bodega', nota, urlSeguimiento: urlPedidoCuenta(codigo), esNuevo: false, factura: null, fotos: [], ...botonPago(urlPago), pedirResena: false }),
   })
 }
